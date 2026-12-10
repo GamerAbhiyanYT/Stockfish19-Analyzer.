@@ -1,0 +1,119 @@
+// Copyright (C) 2026 GamerAbhiyan — GPL-3.0-or-later (memuat Stockfish)
+
+plugins {
+    id 'com.android.application'
+}
+
+import java.security.MessageDigest
+
+// Nama jaringan NNUE bawaan dibaca langsung dari source Stockfish, jadi otomatis ikut
+// versi Stockfish yang ada di app/src/main/cpp/stockfish.
+def evalHeader = file('src/main/cpp/stockfish/src/evaluate.h').text
+def netMatch = (evalHeader =~ /#define\s+EvalFileDefaultName\s+"(nn-[a-f0-9]{12}\.nnue)"/)
+if (!netMatch.find()) throw new GradleException('Nama jaringan NNUE tidak ditemukan di evaluate.h')
+def netName = netMatch.group(1)
+def netDir = file('src/main/assets/nets')
+def netFile = new File(netDir, netName)
+
+def sha256Hex = { File f ->
+    def md = MessageDigest.getInstance('SHA-256')
+    f.withInputStream { is ->
+        byte[] buf = new byte[1 << 16]
+        int n
+        while ((n = is.read(buf)) > 0) md.update(buf, 0, n)
+    }
+    md.digest().collect { String.format('%02x', it) }.join()
+}
+// Nama berkas Stockfish = "nn-" + 12 hex pertama SHA-256 isinya.
+def netValid = { File f -> f.isFile() && ('nn-' + sha256Hex(f).substring(0, 12) + '.nnue') == f.name }
+
+tasks.register('fetchNet') {
+    group = 'stockfish'
+    description = "Unduh jaringan NNUE resmi (${netName}) ke assets bila belum ada/valid"
+    doLast {
+        if (netValid(netFile)) {
+            println "Jaringan NNUE sudah ada dan valid: ${netName}"
+            return
+        }
+        netDir.mkdirs()
+        def urls = [
+            "https://tests.stockfishchess.org/api/nn/${netName}",
+            "https://github.com/official-stockfish/networks/raw/master/${netName}"
+        ]
+        def ok = false
+        for (String u : urls) {
+            def tmp = new File(netDir, netName + '.download')
+            try {
+                println "Mengunduh ${u} ..."
+                def c = new URL(u).openConnection()
+                c.connectTimeout = 30000
+                c.readTimeout = 120000
+                c.getInputStream().withCloseable { ins -> tmp.withOutputStream { os -> os << ins } }
+                if (('nn-' + sha256Hex(tmp).substring(0, 12) + '.nnue') == netName) {
+                    netFile.delete()
+                    if (!tmp.renameTo(netFile)) throw new GradleException('Gagal menamai berkas unduhan')
+                    ok = true
+                    break
+                }
+                println "  checksum tidak cocok, dicoba sumber lain"
+            } catch (IOException e) {
+                println "  gagal: ${e.message}"
+            } finally {
+                tmp.delete()
+            }
+        }
+        if (!ok) {
+            throw new GradleException("Tidak bisa mengunduh ${netName}. Unduh manual dari " +
+                "https://tests.stockfishchess.org/api/nn/${netName} lalu taruh di app/src/main/assets/nets/")
+        }
+    }
+}
+
+android {
+    namespace 'com.gamerabhiyan.stockfish'
+    compileSdk 35
+    ndkVersion '27.2.12479018'
+
+    defaultConfig {
+        applicationId 'com.gamerabhiyan.stockfish'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0 (Stockfish 19)'
+        buildConfigField 'String', 'NET_NAME', "\"${netName}\""
+
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_static'
+                // Tambahkan -DSF_ARM_DOTPROD=ON hanya bila yakin semua HP target berCPU ARMv8.2+.
+            }
+        }
+    }
+
+    buildFeatures { buildConfig true }
+
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+            version '3.22.1'
+        }
+    }
+
+    // Jaringan 98 MB: jangan dikompres, supaya penyalinan pertama cepat.
+    androidResources { noCompress 'nnue' }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug   // agar APK rilis langsung bisa dipasang
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn 'fetchNet' }

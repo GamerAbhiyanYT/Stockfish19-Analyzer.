@@ -1,0 +1,997 @@
+/*
+ * Copyright (C) 2026 GamerAbhiyan
+ * GPL-3.0-or-later (bagian dari proyek yang memuat Stockfish).
+ *
+ * Antarmuka aplikasi: papan, analisis multi-line, main lawan mesin, pengaturan mesin,
+ * manajemen jaringan NNUE, dan konsol UCI. Logika catur di chess.js, protokol UCI di engine.js.
+ */
+(function () {
+  'use strict';
+
+  var C = window.Chess, U = window.UciEngine;
+  var A = window.Android || null;      // jembatan Java (null saat dibuka di browser biasa)
+
+  /* ---------------------------------------------------------------- util */
+  function $(s, r) { return (r || document).querySelector(s); }
+  function h(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function raf(fn) { return window.requestAnimationFrame ? window.requestAnimationFrame(fn) : setTimeout(fn, 16); }
+
+  var store = {
+    get: function (k, d) {
+      try {
+        var v = A ? A.getPref(k) : window.localStorage.getItem(k);
+        if (v === null || v === undefined || v === '') return d;
+        return JSON.parse(v);
+      } catch (e) { return d; }
+    },
+    set: function (k, v) {
+      try { var s = JSON.stringify(v); if (A) A.setPref(k, s); else window.localStorage.setItem(k, s); } catch (e) { /* abaikan */ }
+    }
+  };
+
+  var toastTimer = null;
+  function toast(msg, ms) {
+    var t = $('#toast');
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.hidden = true; }, ms || 2600);
+  }
+
+  /* ----------------------------------------------------------- pengaturan */
+  var cores = 4;
+  try { cores = A ? Number(A.cores()) || 4 : (navigator.hardwareConcurrency || 4); } catch (e) { /* default */ }
+
+  var DEF = {
+    multipv: 3, threads: Math.max(1, Math.floor(cores / 2)), hash: 64,
+    limitMode: 'inf', limitDepth: 24, limitTime: 10, reviewDepth: 14,
+    play: { on: false, color: 'w', limitStrength: true, elo: 1500, skill: 10, mode: 'time', time: 1000, depth: 10 },
+    opts: {}, flip: false, arrows: true, coords: true, pieces: 'glyph'
+  };
+  var S = (function () {
+    var saved = store.get('settings', {}) || {}, s = JSON.parse(JSON.stringify(DEF)), k;
+    for (k in saved) if (k !== 'play' && k !== 'opts') s[k] = saved[k];
+    if (saved.play) for (k in saved.play) s.play[k] = saved.play[k];
+    if (saved.opts) s.opts = saved.opts;
+    s.threads = clamp(Number(s.threads) || 1, 1, cores);
+    s.reviewDepth = clamp(Number(s.reviewDepth) || 14, 8, 30);
+    s.multipv = clamp(Number(s.multipv) || 1, 1, 20);
+    return s;
+  })();
+  function saveSettings() { store.set('settings', S); }
+
+  /* ------------------------------------------------------------ permainan */
+  var game;
+  try {
+    var saved = store.get('game', null);
+    game = new C.Game(saved && saved.fen ? saved.fen : undefined);
+    if (saved && saved.moves) {
+      for (var gi = 0; gi < saved.moves.length; gi++) {
+        var gm = game.pos.parseUci(saved.moves[gi]);
+        if (!gm) break;
+        game.play(gm);
+      }
+      if (typeof saved.index === 'number') game.goto(saved.index);
+    }
+  } catch (e) { game = new C.Game(); }
+
+  function saveGame() { store.set('game', { fen: game.startFen, moves: game.uciMoves(game.moves.length), index: game.index }); }
+
+  /* ------------------------------------------------------------ status UI */
+  var eng = null, engineReady = false, analyzing = false, paused = false;
+  var nets = [], netInfo = null;
+
+  var GLYPH = { 1: '♟', 2: '♞', 3: '♝', 4: '♜', 5: '♛', 6: '♚' };
+  var LETTER = { 1: 'P', 2: 'N', 3: 'B', 4: 'R', 5: 'Q', 6: 'K' };
+
+  function setChip(kind, text) {
+    var c = $('#engStatus');
+    c.className = 'chip ' + kind; c.textContent = text;
+  }
+
+  function refreshChip() {
+    if (!eng) return;
+    var s = eng.state, cur = eng.cur;
+    if (s === 'dead') setChip('bad', 'Mesin berhenti');
+    else if (s === 'booting' || s === 'off') setChip('warn', 'Memuat mesin…');
+    else if (s === 'searching' || s === 'stopping') setChip('busy', cur && cur.type === 'play' ? 'Mesin berpikir…' : 'Menganalisis…');
+    else setChip('ok', 'Mesin siap');
+  }
+
+  /* --------------------------------------------------------------- papan */
+  var boardEl = $('#board'), wrapEl = $('#boardWrap'), arrowsEl = $('#arrows'), ghostEl = $('#ghost');
+  var sqEls = [], selected = -1, selMoves = [], drag = null, promoPending = null;
+
+  (function buildBoard() {
+    for (var i = 0; i < 64; i++) {
+      var d = h('div', 'sq');
+      d.dataset.sq = String(i);
+      var f = i & 7, r = i >> 3;
+      d.classList.add((f + r) % 2 === 0 ? 'd' : 'l');   // a1 gelap
+      sqEls[i] = d;
+    }
+  })();
+
+  function layoutBoard() {
+    while (boardEl.firstChild) boardEl.removeChild(boardEl.firstChild);
+    for (var row = 0; row < 8; row++) for (var col = 0; col < 8; col++) {
+      var sq = S.flip ? row * 8 + (7 - col) : (7 - row) * 8 + col;
+      var d = sqEls[sq];
+      var cf = d.querySelector('.cf'), cr = d.querySelector('.cr');
+      if (cf) d.removeChild(cf);
+      if (cr) d.removeChild(cr);
+      if (S.coords) {
+        if (row === 7) d.appendChild(h('span', 'cf', 'abcdefgh'[sq & 7]));
+        if (col === 0) d.appendChild(h('span', 'cr', String((sq >> 3) + 1)));
+      }
+      boardEl.appendChild(d);
+    }
+    boardEl.className = (S.pieces === 'letters' ? 'letters ' : '') + (S.coords ? 'coords' : '');
+  }
+
+  function pieceNode(p) {
+    var t = C.typeOf(p), w = C.colorOf(p) === 0;
+    var n = h('i', 'pc ' + (w ? 'w' : 'b'), S.pieces === 'letters' ? LETTER[t] : GLYPH[t] + '︎');
+    return n;
+  }
+
+  function kingSquare(pos, color) {
+    for (var i = 0; i < 64; i++) if (pos.board[i] === (C.K | (color << 3))) return i;
+    return -1;
+  }
+
+  function renderBoard() {
+    var pos = game.pos, last = game.index > 0 ? game.moves[game.index - 1] : null;
+    var chk = pos.inCheck() ? kingSquare(pos, pos.turn) : -1;
+    var dests = {};
+    for (var i = 0; i < selMoves.length; i++) dests[selMoves[i].to] = selMoves[i].flags & C.F_CAP ? 2 : 1;
+    for (var sq = 0; sq < 64; sq++) {
+      var el = sqEls[sq], p = pos.board[sq];
+      var cls = 'sq ' + (((sq & 7) + (sq >> 3)) % 2 === 0 ? 'd' : 'l');
+      if (last && (last.from === sq || last.to === sq)) cls += ' last';
+      if (sq === selected) cls += ' sel';
+      if (sq === chk) cls += ' chk';
+      if (dests[sq] === 1) cls += ' dest'; else if (dests[sq] === 2) cls += ' destcap';
+      if (drag && drag.moved && drag.sq === sq) cls += ' hide';
+      el.className = cls;
+      var old = el.querySelector('.pc');
+      if (old) el.removeChild(old);
+      if (p) el.appendChild(pieceNode(p));
+    }
+  }
+
+  function sqFromPoint(x, y) {
+    var r = boardEl.getBoundingClientRect();
+    var c = Math.floor((x - r.left) / r.width * 8), rr = Math.floor((y - r.top) / r.height * 8);
+    if (c < 0 || c > 7 || rr < 0 || rr > 7) return -1;
+    return S.flip ? rr * 8 + (7 - c) : (7 - rr) * 8 + c;
+  }
+
+  function humanTurn() {
+    if (game.status()) return false;
+    if (S.play.on && game.index === game.moves.length) {
+      var engineColor = S.play.color === 'w' ? 1 : 0;
+      if (game.pos.turn === engineColor) return false;
+    }
+    return true;
+  }
+
+  function select(sq) {
+    selected = sq;
+    selMoves = game.pos.legalMoves().filter(function (m) { return m.from === sq; });
+    renderBoard();
+  }
+  function clearSel() { selected = -1; selMoves = []; renderBoard(); }
+
+  function tryMove(from, to) {
+    var cands = selMoves.filter(function (m) { return m.from === from && m.to === to; });
+    if (!cands.length) { clearSel(); return; }
+    if (cands.length > 1 && cands[0].promo) { askPromotion(cands); return; }
+    playMove(cands[0]);
+  }
+
+  function askPromotion(cands) {
+    promoPending = cands;
+    var box = $('#promoBtns'); box.textContent = '';
+    var color = game.pos.turn;
+    [C.Q, C.R, C.B, C.N].forEach(function (t) {
+      var m = cands.filter(function (x) { return x.promo === t; })[0];
+      if (!m) return;
+      var b = h('button');
+      b.appendChild(pieceNode(t | (color << 3)));
+      b.onclick = function () { $('#promo').hidden = true; promoPending = null; playMove(m); };
+      box.appendChild(b);
+    });
+    $('#promo').hidden = false;
+  }
+  $('#promo').addEventListener('click', function (e) {
+    if (e.target === this) { this.hidden = true; promoPending = null; clearSel(); }
+  });
+
+  function playMove(m) {
+    game.play(m);
+    afterChange();
+  }
+
+  wrapEl.addEventListener('pointerdown', function (e) {
+    if (!$('#promo').hidden) return;
+    var sq = sqFromPoint(e.clientX, e.clientY);
+    if (sq < 0) return;
+    if (selected >= 0 && selMoves.some(function (m) { return m.to === sq; })) { tryMove(selected, sq); return; }
+    var p = game.pos.board[sq];
+    if (p && C.colorOf(p) === game.pos.turn && humanTurn()) {
+      select(sq);
+      drag = { sq: sq, x: e.clientX, y: e.clientY, moved: false };
+      try { wrapEl.setPointerCapture(e.pointerId); } catch (x) { /* abaikan */ }
+    } else clearSel();
+  });
+  wrapEl.addEventListener('pointermove', function (e) {
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 8) {
+      drag.moved = true;
+      ghostEl.textContent = '';
+      ghostEl.appendChild(pieceNode(game.pos.board[drag.sq]));
+      ghostEl.style.display = 'block';
+      renderBoard();
+    }
+    if (drag.moved) { ghostEl.style.left = e.clientX + 'px'; ghostEl.style.top = e.clientY + 'px'; }
+  });
+  function endDrag(e, cancel) {
+    if (!drag) return;
+    var d = drag; drag = null;
+    ghostEl.style.display = 'none';
+    if (d.moved) {
+      var sq = cancel ? -1 : sqFromPoint(e.clientX, e.clientY);
+      if (sq >= 0 && sq !== d.sq && selMoves.some(function (m) { return m.to === sq; })) tryMove(d.sq, sq);
+      else clearSel();
+    } else renderBoard();
+  }
+  wrapEl.addEventListener('pointerup', function (e) { endDrag(e, false); });
+  wrapEl.addEventListener('pointercancel', function (e) { endDrag(e, true); });
+
+  /* -------------------------------------------------------------- panah */
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  var ARROW_COLORS = ['#3fb27f', '#4a90d9', '#e0a030'];
+
+  function center(sq) {
+    var f = sq & 7, r = sq >> 3;
+    return { x: (S.flip ? 7 - f : f) + 0.5, y: (S.flip ? r : 7 - r) + 0.5 };
+  }
+
+  function renderArrows() {
+    while (arrowsEl.firstChild) arrowsEl.removeChild(arrowsEl.firstChild);
+    if (!S.arrows || !an.job || an.job.cancelled || game.status()) return;
+    var n = Math.min(3, S.multipv);
+    for (var i = n; i >= 1; i--) {
+      var ln = an.lines[i];
+      if (!ln || !ln.pv || !ln.pv.length) continue;
+      var u = ln.pv[0];
+      var from = C.sqFrom(u.substr(0, 2)), to = C.sqFrom(u.substr(2, 2));
+      var a = center(from), b = center(to);
+      var dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+      var head = 0.34, w = i === 1 ? 0.15 : 0.11;
+      var ex = b.x - ux * head, ey = b.y - uy * head;
+      var g = document.createElementNS(SVGNS, 'g');
+      g.setAttribute('opacity', i === 1 ? '0.92' : '0.62');
+      var line = document.createElementNS(SVGNS, 'line');
+      line.setAttribute('x1', a.x + ux * 0.18); line.setAttribute('y1', a.y + uy * 0.18);
+      line.setAttribute('x2', ex); line.setAttribute('y2', ey);
+      line.setAttribute('stroke', ARROW_COLORS[i - 1]); line.setAttribute('stroke-width', w);
+      line.setAttribute('stroke-linecap', 'round');
+      var tri = document.createElementNS(SVGNS, 'polygon');
+      var px = -uy, py = ux, hw = 0.24;
+      tri.setAttribute('points', [b.x - ux * 0.04, b.y - uy * 0.04, ex + px * hw, ey + py * hw, ex - px * hw, ey - py * hw].join(' '));
+      tri.setAttribute('fill', ARROW_COLORS[i - 1]);
+      g.appendChild(line); g.appendChild(tri);
+      arrowsEl.appendChild(g);
+    }
+  }
+
+  /* ------------------------------------------------------------- status */
+  function renderStatus() {
+    var st = game.status(), el = $('#status');
+    el.className = '';
+    if (st) { el.textContent = st.reason + ' — ' + st.result; el.className = 'over'; }
+    else if (eng && eng.cur && eng.cur.type === 'play' && eng.state === 'searching') el.textContent = 'Mesin berpikir…';
+    else {
+      var t = game.pos.turn ? 'Giliran hitam' : 'Giliran putih';
+      if (game.pos.inCheck()) { t += ' — skak!'; el.className = 'check'; }
+      el.textContent = t;
+    }
+    $('#bStart').disabled = $('#bPrev').disabled = game.index === 0;
+    $('#bNext').disabled = $('#bEnd').disabled = game.index === game.moves.length;
+  }
+
+  function renderMoves() {
+    var box = $('#movelist'); box.textContent = '';
+    if (!game.moves.length) { box.appendChild(h('div', 'empty', 'Belum ada langkah.')); }
+    var white = game.start.turn === 0, num = game.start.full, i = 0, n = game.moves.length;
+    while (i < n) {
+      box.appendChild(h('div', 'num', num + '.'));
+      if (!white) { box.appendChild(h('div', 'mv', '…')); box.appendChild(plyCell(i)); i++; }
+      else {
+        box.appendChild(plyCell(i)); i++;
+        if (i < n) { box.appendChild(plyCell(i)); i++; } else box.appendChild(h('div'));
+      }
+      num++; white = true;
+    }
+    $('#fenShow').textContent = game.pos.fen();
+    var cur = box.querySelector('.cur');
+    if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+  }
+  function plyCell(i) {
+    var d = h('div', 'mv' + (game.index === i + 1 ? ' cur' : ''), game.moves[i].san);
+    d.onclick = function () { game.goto(i + 1); afterChange(); };
+    return d;
+  }
+
+  /* ------------------------------------------------------------ analisis */
+  var an = freshAn();
+  function freshAn() { return { job: null, lines: {}, depth: 0, seldepth: 0, nps: 0, nodes: 0, hashfull: 0, time: 0, done: false }; }
+
+  // Analisis per langkah: evaluasi posisi sebelum dan sesudah setiap ply.
+  var review = { active: false, done: false, index: 0, scores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
+  function reviewScore(sc, turn) {
+    if (!sc) return null;
+    var v = sc.type === 'mate' ? (sc.value > 0 ? 30000 : -30000) : sc.value;
+    return v * (turn === 0 ? 1 : -1); // selalu sudut pandang Putih
+  }
+  function reviewJob(index) {
+    var pos = game.positionAt(index);
+    return { type: 'review', reviewIndex: index, startFen: game.startFen,
+      moves: game.uciMoves(index), pos: pos, go: 'depth ' + review.depth,
+      options: { MultiPV: 1, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
+  }
+  function reviewClass(index, loss, bestMove) {
+    var uci = review.moves[index], before = game.positionAt(index), after = game.positionAt(index + 1);
+    var mover = before.turn, m = before.parseUci(uci), best = bestMove === uci;
+    var piece = m ? after.board[m.to] : 0, type = C.typeOf(piece);
+    var values = {}; values[C.N] = 320; values[C.B] = 330; values[C.R] = 500; values[C.Q] = 900; values[C.K] = 20000;
+    var attacked = !!(m && type > C.P && after._attacked(m.to, 1 - mover));
+    var defended = !!(m && after._attacked(m.to, mover));
+    var sacrifice = attacked && !defended && (values[type] || 0) >= 320 && !(m.flags & C.F_CAP);
+    if (best && sacrifice && loss <= 10) return ['Brilliant', '!!', 'brilliant'];
+    if (best && loss <= 2) return ['Best', '★', 'best'];
+    if (best && loss <= 12) return ['Great', '!', 'great'];
+    if (loss <= 20) return ['Excellent', '✓', 'excellent'];
+    if (loss <= 40) return ['Good', '✓', 'good'];
+    if (loss <= 80) return ['Inaccuracy', '?!', 'inaccuracy'];
+    if (loss <= 150) return ['Mistake', '?', 'mistake'];
+    return ['Blunder', '??', 'blunder'];
+  }
+  function finishReview() {
+    review.active = false; review.done = true; review.rows = [];
+    for (var i = 0; i < review.moves.length; i++) {
+      var a = review.scores[i], b = review.scores[i + 1];
+      var mover = game.positionAt(i).turn;
+      var loss = a === undefined || b === undefined ? 0 : (mover === 0 ? a - b : b - a);
+      loss = Math.max(0, loss);
+      var c = reviewClass(i, loss, review.best[i]);
+      review.rows.push({ index: i, uci: review.moves[i], loss: loss, label: c[0], symbol: c[1], cls: c[2] });
+    }
+    renderReview();
+    toast('Analisis ' + review.rows.length + ' langkah selesai');
+  }
+  function renderReview() {
+    var box = $('#reviewResults');
+    if (!box) return;
+    box.textContent = '';
+    if (review.active) {
+      box.appendChild(h('div', 'review-progress', 'Menganalisis posisi ' + Math.min(review.index + 1, review.moves.length + 1) + '/' + (review.moves.length + 1) + ' · depth ' + (review.depthNow || review.depth)));
+      return;
+    }
+    if (!review.done) return;
+    var counts = {};
+    review.rows.forEach(function (r) { counts[r.label] = (counts[r.label] || 0) + 1; });
+    var summary = h('div', 'review-summary');
+    ['Brilliant','Great','Best','Excellent','Good','Inaccuracy','Mistake','Blunder'].forEach(function (name) {
+      if (counts[name]) summary.appendChild(h('span', 'review-pill ' + name.toLowerCase(), name + ' ' + counts[name]));
+    });
+    box.appendChild(summary);
+    review.rows.forEach(function (r) {
+      var move = game.moves[r.index], row = h('button', 'review-row ' + r.cls);
+      row.type = 'button';
+      row.appendChild(h('span', 'review-number', String(Math.floor(r.index / 2) + game.start.full) + (r.index % 2 ? '…' : '.')));
+      row.appendChild(h('strong', 'review-san', move.san));
+      row.appendChild(h('span', 'review-grade', r.symbol + ' ' + r.label));
+      row.appendChild(h('span', 'review-loss', r.loss + ' cp'));
+      row.onclick = (function (n) { return function () { game.goto(n + 1); afterChange(); }; })(r.index);
+      box.appendChild(row);
+    });
+  }
+  function startReview() {
+    if (!engineReady || !game.moves.length) { toast('Mainkan langkah atau impor PGN terlebih dahulu'); return; }
+    if (review.active) { review.active = false; eng.stop(); renderReview(); return; }
+    analyzing = false;
+    review = { active: true, done: false, index: 0, scores: [], best: [], rows: [],
+      moves: game.uciMoves(game.moves.length), fen: game.startFen,
+      depth: clamp(Number(S.reviewDepth) || 14, 8, 30) };
+    eng.search(reviewJob(0));
+    renderReview();
+  }
+
+
+  function pvToSan(pos0, pv, maxPlies) {
+    var p = pos0.clone(), out = [], num = pos0.full, white = pos0.turn === 0;
+    for (var i = 0; i < pv.length && i < maxPlies; i++) {
+      var legal = p.legalMoves(), m = p.parseUci(pv[i], legal);
+      if (!m) break;
+      out.push({ san: p.san(m, legal), white: white, num: num });
+      p.make(m);
+      if (!white) num++;
+      white = !white;
+    }
+    return out;
+  }
+
+  function fmtScore(sc) {
+    if (sc.type === 'mate') return (sc.white > 0 ? '+' : '−') + '#' + Math.abs(sc.value);
+    var v = sc.white / 100;
+    return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2);
+  }
+  function fmtCount(n) {
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + 'G';
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(0) + 'k';
+    return String(n);
+  }
+
+  var linesDirty = false;
+  function scheduleLines() {
+    if (linesDirty) return;
+    linesDirty = true;
+    raf(function () { linesDirty = false; renderLines(); renderArrows(); });
+  }
+
+  function onInfo(job, info) {
+    if (job.cancelled) return;
+    if (job.type === 'review') {
+      if (info.score && !info.score.bound) review.scores[job.reviewIndex] = reviewScore(info.score, job.pos.turn);
+      if (info.depth !== undefined) { review.depthNow = info.depth; renderReview(); }
+      return;
+    }
+    if (job.type !== 'analyze') return;
+    if (an.job !== job) { an = freshAn(); an.job = job; }
+    if (info.depth !== undefined && info.score) {
+      if (info.score.bound) return;                    // hanya hasil final per depth
+      var mpv = info.multipv || 1, sign = job.pos.turn === 0 ? 1 : -1;
+      var sc = { type: info.score.type, value: info.score.value, white: info.score.value * sign };
+      var wdl = info.wdl ? (sign === 1 ? info.wdl : [info.wdl[2], info.wdl[1], info.wdl[0]]) : null;
+      var pv = info.pv || [];
+      an.lines[mpv] = { depth: info.depth, seldepth: info.seldepth || info.depth, score: sc, wdl: wdl, pv: pv, san: pvToSan(job.pos, pv, 14) };
+      if (mpv === 1) {
+        an.depth = info.depth; an.seldepth = info.seldepth || an.seldepth;
+        an.nps = info.nps || an.nps; an.nodes = info.nodes || an.nodes; an.time = info.time || an.time; an.hashfull = info.hashfull || 0;
+      }
+      scheduleLines();
+    }
+  }
+
+  function renderLines() {
+    var box = $('#lines'); box.textContent = '';
+    var l1 = an.lines[1];
+    // papan evaluasi
+    var pct = 50;
+    if (l1) {
+      pct = l1.score.type === 'mate' ? (l1.score.white > 0 ? 100 : 0) : 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * l1.score.white)) - 1);
+    }
+    $('#evalFill').style.height = (S.flip ? 100 - pct : pct) + '%';
+    var bar = $('#evalbar'); bar.style.transform = S.flip ? 'rotate(180deg)' : '';
+    $('#evalBig').textContent = l1 ? fmtScore(l1.score) : '—';
+    var wb = $('#wdlBox');
+    if (l1 && l1.wdl) {
+      wb.hidden = false;
+      var tot = l1.wdl[0] + l1.wdl[1] + l1.wdl[2] || 1;
+      var is = $('#wdlBar').children;
+      is[0].style.width = l1.wdl[0] / tot * 100 + '%'; is[1].style.width = l1.wdl[1] / tot * 100 + '%'; is[2].style.width = l1.wdl[2] / tot * 100 + '%';
+      $('#wdlText').textContent = 'Putih ' + Math.round(l1.wdl[0] / 10) + '% · Remis ' + Math.round(l1.wdl[1] / 10) + '% · Hitam ' + Math.round(l1.wdl[2] / 10) + '%';
+    } else wb.hidden = true;
+
+    // ringkasan
+    var sum = $('#sumInfo');
+    if (an.job && an.depth) {
+      sum.textContent = 'depth ' + an.depth + '/' + an.seldepth + ' · ' + fmtCount(an.nps) + ' n/s · ' + fmtCount(an.nodes) + ' node' + (an.done ? ' · selesai' : '');
+    } else sum.textContent = '—';
+
+    var n = S.multipv;
+    for (var i = 1; i <= n; i++) {
+      var ln = an.lines[i], row = h('div', 'line');
+      if (!ln) {
+        if (analyzing && engineReady && !game.status()) { row.appendChild(h('div', 'sc', '…')); row.appendChild(h('div', 'pv muted', 'menghitung…')); box.appendChild(row); }
+        continue;
+      }
+      var sc = h('div', 'sc ' + (ln.score.type === 'mate' ? 'mate' : ln.score.white >= 0 ? 'pos' : 'neg'), fmtScore(ln.score));
+      var pv = h('div', 'pv');
+      ln.san.forEach(function (m, k) {
+        if (m.white) pv.appendChild(h('span', 'n', m.num + '. '));
+        else if (k === 0) pv.appendChild(h('span', 'n', m.num + '… '));
+        var s = h(k === 0 ? 'b' : 'span', '', m.san + ' ');
+        pv.appendChild(s);
+      });
+      var dp = h('div', 'dp', 'd' + ln.depth);
+      row.appendChild(sc); row.appendChild(pv); row.appendChild(dp);
+      row.onclick = (function (line, job) {
+        return function () {
+          if (job.cancelled || !line.pv.length) return;
+          var m = game.pos.parseUci(line.pv[0]);
+          if (m) playMove(m);
+        };
+      })(ln, an.job);
+      box.appendChild(row);
+    }
+    var hint = $('#hint');
+    if (!engineReady) hint.textContent = eng && eng.state === 'dead' ? 'Mesin berhenti. Tutup dan buka ulang aplikasi.' : 'Menunggu mesin…';
+    else if (game.status()) hint.textContent = 'Permainan selesai — tidak ada yang dianalisis.';
+    else if (!analyzing) hint.textContent = 'Tekan "Mulai analisis" atau main lawan mesin lewat tab Mesin. Ketuk satu baris untuk memainkan langkah pertamanya.';
+    else hint.textContent = '';
+    var btn = $('#bAnalyze');
+    btn.disabled = !engineReady;
+    $('#bReview').disabled = !engineReady || !game.moves.length;
+    $('#bReview').textContent = review.active ? '■ Hentikan analisis langkah' : (review.done ? '↻ Analisis ulang seluruh permainan' : '♟ Analisis seluruh permainan');
+    if (analyzing && an.done) { btn.textContent = '↻ Analisis ulang'; btn.classList.remove('stop'); }
+    else if (analyzing) { btn.textContent = '■ Berhenti'; btn.classList.add('stop'); }
+    else { btn.textContent = '▶ Mulai analisis'; btn.classList.remove('stop'); }
+  }
+
+  function goString(mode, depth, secs) {
+    if (mode === 'depth') return 'depth ' + clamp(Math.round(depth), 1, 99);
+    if (mode === 'time') return 'movetime ' + Math.round(clamp(secs, 1, 3600) * 1000);
+    return 'infinite';
+  }
+
+  function jobBase(type) {
+    return { type: type, startFen: game.startFen, moves: game.uciMoves(), pos: game.pos.clone(), cancelled: false };
+  }
+
+  function makeAnalyzeJob() {
+    var j = jobBase('analyze');
+    j.go = goString(S.limitMode, S.limitDepth, S.limitTime);
+    j.options = { MultiPV: S.multipv, UCI_LimitStrength: 'false', 'Skill Level': 20 };
+    return j;
+  }
+
+  function makePlayJob() {
+    var j = jobBase('play'), p = S.play;
+    j.go = p.mode === 'depth' ? 'depth ' + clamp(p.depth, 1, 60) : 'movetime ' + clamp(p.time, 100, 120000);
+    j.options = { MultiPV: 1 };
+    if (p.limitStrength) {
+      var o = eng && eng.options['UCI_Elo'];
+      j.options.UCI_LimitStrength = 'true';
+      j.options.UCI_Elo = clamp(p.elo, o ? o.min : 1320, o ? o.max : 3190);
+      j.options['Skill Level'] = 20;
+    } else { j.options.UCI_LimitStrength = 'false'; j.options['Skill Level'] = clamp(p.skill, 0, 20); }
+    return j;
+  }
+
+  function keepAwake() {
+    var on = !paused && engineReady && (analyzing || S.play.on);
+    try { if (A && A.setKeepAwake) A.setKeepAwake(on); } catch (e) { /* abaikan */ }
+  }
+
+  function scheduleEngine() {
+    keepAwake();
+    if (!eng || !engineReady) return;
+    if (paused || game.status()) { eng.stop(); refreshUi(); return; }
+    var engineTurn = S.play.on && game.index === game.moves.length && game.pos.turn === (S.play.color === 'w' ? 1 : 0);
+    if (engineTurn) eng.search(makePlayJob());
+    else if (analyzing) eng.search(makeAnalyzeJob());
+    else eng.stop();
+    refreshUi();
+  }
+
+  function refreshUi() { refreshChip(); renderStatus(); scheduleLines(); }
+
+  function onBestMove(job, mv, ponder, cancelled) {
+    if (cancelled) { refreshUi(); return; }
+    if (job.type === 'review') {
+      if (!review.active) return;
+      review.best[job.reviewIndex] = mv;
+      review.index = job.reviewIndex + 1;
+      if (review.index <= review.moves.length) eng.search(reviewJob(review.index));
+      else finishReview();
+      renderReview();
+      return;
+    }
+    if (job.type === 'play') {
+      var stale = job.moves.length !== game.index || game.index !== game.moves.length;
+      if (!stale && mv && mv !== '(none)') {
+        var m = game.pos.parseUci(mv);
+        if (m) { playMove(m); return; }
+      }
+    } else if (job.type === 'analyze') {
+      an.done = true; scheduleLines();
+    }
+    refreshUi();
+  }
+
+  function afterChange() {
+    if (review.active) { review.active = false; if (eng) eng.stop(); }
+    if (review.done && (review.fen !== game.startFen || review.moves.join(' ') !== game.uciMoves(game.moves.length).join(' '))) {
+      review = { active: false, done: false, index: 0, scores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
+    }
+    selected = -1; selMoves = [];
+    saveGame();
+    an = freshAn();
+    renderBoard(); renderMoves(); renderStatus(); renderLines(); renderArrows();
+    scheduleEngine();
+  }
+
+  /* ----------------------------------------------------------- navigasi */
+  $('#bStart').onclick = function () { game.goto(0); afterChange(); };
+  $('#bPrev').onclick = function () { game.goto(game.index - 1); afterChange(); };
+  $('#bNext').onclick = function () { game.goto(game.index + 1); afterChange(); };
+  $('#bEnd').onclick = function () { game.goto(game.moves.length); afterChange(); };
+  $('#bFlip').onclick = function () { S.flip = !S.flip; saveSettings(); layoutBoard(); renderBoard(); renderLines(); renderArrows(); };
+
+  $('#bAnalyze').onclick = function () {
+    if (!engineReady) return;
+    if (analyzing && an.done) { an = freshAn(); scheduleEngine(); return; }
+    analyzing = !analyzing;
+    if (!analyzing) { an.job = an.job; }
+    scheduleEngine();
+    renderLines();
+  };
+
+  $('#bReview').onclick = startReview;
+  $('#reviewDepth').value = String(S.reviewDepth || 14);
+  $('#reviewDepth').onchange = function () { S.reviewDepth = clamp(Number(this.value) || 14, 8, 30); saveSettings(); };
+
+  function newGame(fen) {
+    review = { active: false, done: false, index: 0, scores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
+
+    try { game = new C.Game(fen); } catch (e) { toast('FEN tidak valid: ' + e.message, 3600); return false; }
+    if (eng) eng.newGame();
+    if (S.play.on) S.flip = S.play.color === 'b';
+    saveSettings(); layoutBoard();
+    afterChange();
+    return true;
+  }
+
+
+  function importPgnText(raw) {
+    var text = String(raw || ''), headers = {}, hm, re = /^\s*\[([A-Za-z0-9_]+)\s+"([^"]*)"\]\s*$/gm;
+    while ((hm = re.exec(text))) headers[hm[1]] = hm[2];
+    var fen = headers.SetUp === '1' && headers.FEN ? headers.FEN : C.START_FEN;
+    var g = new C.Game(fen);
+    text = text.replace(/^\s*\[[^\]]*\]\s*$/gm, '');
+    text = text.replace(/\{[^}]*\}/g, ' ').replace(/;[^\r\n]*/g, ' ');
+    // Buang variasi berkurung, termasuk variasi bersarang.
+    var out = '', depth = 0;
+    for (var i = 0; i < text.length; i++) {
+      if (text[i] === '(') { depth++; continue; }
+      if (text[i] === ')') { depth = Math.max(0, depth - 1); continue; }
+      if (!depth) out += text[i];
+    }
+    var tokens = out.replace(/\$\d+/g, ' ').replace(/\r?\n/g, ' ').trim().split(/\s+/);
+    for (var ti = 0; ti < tokens.length; ti++) {
+      var tok = tokens[ti];
+      if (!tok || /^(1-0|0-1|1\/2-1\/2|\*)$/.test(tok) || /^e\.p\.?$/i.test(tok)) continue;
+      tok = tok.replace(/^\d+\.(?:\.\.)?/, '');
+      if (!tok || /^\.+$/.test(tok)) continue;
+      tok = tok.replace(/[!?]+$/g, '').replace(/0-0-0/g, 'O-O-O').replace(/0-0/g, 'O-O');
+      var legal = g.pos.legalMoves(), target = tok.replace(/[+#]+$/g, '');
+      var found = null;
+      for (var mi = 0; mi < legal.length; mi++) {
+        var san = g.pos.san(legal[mi], legal);
+        if (san.replace(/[+#]+$/g, '') === target) { found = legal[mi]; break; }
+      }
+      if (!found) throw new Error('Langkah PGN tidak dikenali pada ply ' + (g.moves.length + 1) + ': ' + tok);
+      g.play(found);
+    }
+    if (!g.moves.length) throw new Error('PGN tidak berisi langkah yang dapat dibaca.');
+    return g;
+  }
+
+  function copyText(t) {
+    if (A && A.copy) { A.copy(t); return; }
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { toast('Disalin'); }, function () { toast('Gagal menyalin'); });
+  }
+  function pasteText(cb) {
+    if (A && A.paste) { cb(String(A.paste() || '')); return; }
+    if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(cb, function () { cb(''); });
+    else cb('');
+  }
+
+  $('#bNew').onclick = function () {
+    if (game.moves.length && !window.confirm('Mulai papan baru? Permainan saat ini akan dihapus.')) return;
+    newGame();
+  };
+  $('#bTakeback').onclick = function () {
+    if (!game.moves.length) return;
+    game.goto(game.moves.length - 1);
+    game.moves.length = game.index;
+    afterChange();
+  };
+  $('#bCopyFen').onclick = function () { copyText(game.pos.fen()); };
+  $('#bPasteFen').onclick = function () {
+    pasteText(function (t) {
+      t = t.trim();
+      if (!t) { toast('Clipboard kosong'); return; }
+      if (newGame(t)) toast('Posisi dimuat');
+    });
+  };
+  $('#bCopyPgn').onclick = function () { copyText(game.pgn()); };
+  $('#bImportPgn').onclick = function () {
+    var pasted = window.prompt('Tempel PGN permainan di sini:');
+    if (!pasted) return;
+    try {
+      var imported = importPgnText(pasted);
+      game = imported;
+      game.goto(game.moves.length);
+      if (eng) eng.newGame();
+      afterChange();
+      toast('PGN berhasil dimuat · ' + game.moves.length + ' langkah');
+    } catch (e) { toast('PGN gagal dibaca: ' + e.message, 4200); }
+  };
+  $('#bSharePgn').onclick = function () {
+    if (A && A.share) A.share(game.pgn()); else copyText(game.pgn());
+  };
+
+  /* ---------------------------------------------------------------- tab */
+  Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) {
+    b.onclick = function () {
+      Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (x) { x.classList.toggle('on', x === b); });
+      Array.prototype.forEach.call(document.querySelectorAll('.tabbody'), function (x) { x.classList.toggle('on', x.id === 'tab-' + b.dataset.tab); });
+      if (b.dataset.tab === 'console') { renderConsole(true); }
+      if (b.dataset.tab === 'engine') renderEngineSettings();
+    };
+  });
+
+  /* ------------------------------------------------- pengaturan mesin UI */
+  var HIDDEN_OPTS = { 'Debug Log File': 1, 'NumaPolicy': 1, 'EvalFile': 1, 'Threads': 1, 'Hash': 1, 'MultiPV': 1, 'Skill Level': 1,
+    'UCI_LimitStrength': 1, 'UCI_Elo': 1, 'UCI_Chess960': 1, 'Ponder': 1 };
+
+  function field(label, hint, control) {
+    var f = h('div', 'field'), l = h('label');
+    l.appendChild(document.createTextNode(label));
+    if (hint) l.appendChild(h('span', 'hint', hint));
+    f.appendChild(l); f.appendChild(control);
+    return f;
+  }
+  function mkSwitch(on, cb) {
+    var w = h('span', 'sw'), i = h('input'); i.type = 'checkbox'; i.checked = !!on;
+    i.onchange = function () { cb(i.checked); };
+    w.appendChild(i); w.appendChild(h('i'));
+    return w;
+  }
+  function mkSelect(options, value, cb) {
+    var s = h('select');
+    options.forEach(function (o) {
+      var op = h('option', '', o[1]); op.value = String(o[0]); if (String(o[0]) === String(value)) op.selected = true; s.appendChild(op);
+    });
+    s.onchange = function () { cb(s.value); };
+    return s;
+  }
+  function mkNumber(value, min, max, cb) {
+    var i = h('input'); i.type = 'number'; i.value = value; i.min = min; i.max = max; i.inputMode = 'numeric';
+    i.onchange = function () { var v = clamp(Number(i.value) || min, min, max); i.value = v; cb(v); };
+    return i;
+  }
+  function mkRange(value, min, max, step, fmt, cb) {
+    var box = h('span', 'row'), r = h('input'), v = h('span', 'val', fmt(value));
+    r.type = 'range'; r.min = min; r.max = max; r.step = step; r.value = value;
+    r.oninput = function () { v.textContent = fmt(Number(r.value)); };
+    r.onchange = function () { cb(Number(r.value)); };
+    box.style.flex = '1.6'; r.style.flex = '1';
+    box.appendChild(r); box.appendChild(v);
+    return box;
+  }
+  function section(title) { var s = h('div', 'sect'); s.appendChild(h('h3', '', title)); return s; }
+
+  function applyEngineOptions() {
+    if (!eng) return;
+    var o = {}, k;
+    for (k in S.opts) o[k] = S.opts[k];
+    o.Threads = S.threads; o.Hash = S.hash;
+    eng.setOptions(o);
+  }
+  function settingChanged(restart) {
+    saveSettings(); applyEngineOptions();
+    if (restart) { an = freshAn(); scheduleEngine(); renderLines(); renderArrows(); }
+  }
+
+  function renderEngineSettings() {
+    var root = $('#engineSettings'), scrollTop = $('#tab-engine').scrollTop;
+    root.textContent = '';
+    var sA = section('Analisis');
+    sA.appendChild(field('Jumlah line (MultiPV)', 'Variasi terbaik yang ditampilkan sekaligus',
+      mkRange(S.multipv, 1, 10, 1, String, function (v) { S.multipv = v; settingChanged(true); })));
+    sA.appendChild(field('Batas analisis', 'Berhenti sendiri bila batas tercapai',
+      mkSelect([['inf', 'Tanpa batas'], ['depth', 'Depth'], ['time', 'Waktu (detik)']], S.limitMode, function (v) { S.limitMode = v; settingChanged(true); renderEngineSettings(); })));
+    if (S.limitMode === 'depth') sA.appendChild(field('Depth', null, mkNumber(S.limitDepth, 1, 99, function (v) { S.limitDepth = v; settingChanged(true); })));
+    if (S.limitMode === 'time') sA.appendChild(field('Detik per posisi', null, mkNumber(S.limitTime, 1, 3600, function (v) { S.limitTime = v; settingChanged(true); })));
+    sA.appendChild(field('Thread', 'HP ini punya ' + cores + ' inti. Terlalu banyak membuat HP panas.',
+      mkRange(S.threads, 1, cores, 1, String, function (v) { S.threads = v; settingChanged(true); })));
+    sA.appendChild(field('Memori hash', 'Terlalu besar bisa membuat sistem menutup aplikasi',
+      mkSelect([[16, '16 MB'], [32, '32 MB'], [64, '64 MB'], [128, '128 MB'], [256, '256 MB'], [512, '512 MB'], [1024, '1 GB']], S.hash, function (v) { S.hash = Number(v); settingChanged(true); })));
+    root.appendChild(sA);
+
+    var sP = section('Main lawan mesin');
+    sP.appendChild(field('Aktifkan', 'Mesin membalas setiap langkah Anda', mkSwitch(S.play.on, function (v) {
+      S.play.on = v; if (v) { S.flip = S.play.color === 'b'; layoutBoard(); } saveSettings(); renderBoard(); scheduleEngine(); renderEngineSettings();
+    })));
+    sP.appendChild(field('Anda bermain sebagai', null, mkSelect([['w', 'Putih'], ['b', 'Hitam']], S.play.color, function (v) {
+      S.play.color = v; S.flip = v === 'b'; saveSettings(); layoutBoard(); renderBoard(); scheduleEngine();
+    })));
+    sP.appendChild(field('Batasi kekuatan (Elo)', 'Mati = kekuatan Skill Level di bawah', mkSwitch(S.play.limitStrength, function (v) {
+      S.play.limitStrength = v; saveSettings(); renderEngineSettings(); scheduleEngine();
+    })));
+    var eo = eng && eng.options['UCI_Elo'], emin = eo ? eo.min : 1320, emax = eo ? eo.max : 3190;
+    if (S.play.limitStrength) sP.appendChild(field('Elo mesin', null, mkRange(clamp(S.play.elo, emin, emax), emin, emax, 10, String, function (v) { S.play.elo = v; saveSettings(); scheduleEngine(); })));
+    else sP.appendChild(field('Skill Level (0–20)', null, mkRange(S.play.skill, 0, 20, 1, String, function (v) { S.play.skill = v; saveSettings(); scheduleEngine(); })));
+    sP.appendChild(field('Mesin berpikir', null, mkSelect([['time', 'Per waktu'], ['depth', 'Per depth']], S.play.mode, function (v) { S.play.mode = v; saveSettings(); renderEngineSettings(); })));
+    if (S.play.mode === 'time') sP.appendChild(field('Milidetik per langkah', null, mkNumber(S.play.time, 100, 120000, function (v) { S.play.time = v; saveSettings(); })));
+    else sP.appendChild(field('Depth per langkah', null, mkNumber(S.play.depth, 1, 60, function (v) { S.play.depth = v; saveSettings(); })));
+    sP.appendChild(h('div', 'small muted', 'Pengaturan kekuatan hanya berlaku saat mesin bermain. Analisis selalu memakai kekuatan penuh.'));
+    sP.lastChild.style.padding = '4px 0 10px';
+    root.appendChild(sP);
+
+    var sN = section('Jaringan NNUE (otak evaluasi)');
+    nets.forEach(function (n) {
+      var r = h('div', 'netrow');
+      r.appendChild(h('div', 'nm', n.name + '  ·  ' + (n.size / 1048576).toFixed(0) + ' MB' + (n.isDefault ? '  ·  bawaan' : '')));
+      if (n.active) r.appendChild(h('span', 'chip ok', 'aktif'));
+      else {
+        var use = h('button', '', 'Pakai'); use.onclick = function () { useNet(n.name); }; r.appendChild(use);
+        if (!n.isDefault) { var del = h('button', '', 'Hapus'); del.onclick = function () { deleteNet(n.name); }; r.appendChild(del); }
+      }
+      sN.appendChild(r);
+    });
+    if (!nets.length) sN.appendChild(h('div', 'small muted', A ? 'Belum ada jaringan.' : 'Hanya tersedia di aplikasi Android.'));
+    var imp = h('button', '', 'Impor berkas .nnue…'); imp.style.margin = '10px 0 12px'; imp.disabled = !A;
+    imp.onclick = function () { if (analyzing) { analyzing = false; scheduleEngine(); } A.importNet(); };
+    sN.appendChild(imp);
+    sN.appendChild(h('div', 'small muted', 'Hanya jaringan yang cocok dengan Stockfish 19 yang bisa dipakai. Jaringan yang tidak cocok akan membuat mesin berhenti; aplikasi lalu kembali ke jaringan bawaan saat dibuka ulang.'));
+    sN.lastChild.style.padding = '0 0 10px';
+    root.appendChild(sN);
+
+    var sV = section('Tampilan');
+    sV.appendChild(field('Panah langkah terbaik', null, mkSwitch(S.arrows, function (v) { S.arrows = v; saveSettings(); renderArrows(); })));
+    sV.appendChild(field('Koordinat papan', null, mkSwitch(S.coords, function (v) { S.coords = v; saveSettings(); layoutBoard(); renderBoard(); })));
+    sV.appendChild(field('Gaya bidak', 'Pakai "Huruf" bila simbol bidak tidak tampil', mkSelect([['glyph', 'Simbol'], ['letters', 'Huruf']], S.pieces, function (v) { S.pieces = v; saveSettings(); layoutBoard(); renderBoard(); })));
+    root.appendChild(sV);
+
+    // Semua opsi UCI yang dilaporkan mesin
+    var det = h('details', 'sect'), sum = h('summary', '', 'Semua opsi UCI (lanjutan)');
+    det.appendChild(sum);
+    var any = false;
+    if (eng) eng.order.forEach(function (name) {
+      if (HIDDEN_OPTS[name]) return;
+      var o = eng.options[name]; any = true;
+      var cur = S.opts[name] !== undefined ? S.opts[name] : o.def, ctl;
+      if (o.type === 'check') ctl = mkSwitch(cur === 'true', function (v) { S.opts[name] = String(v); settingChanged(true); });
+      else if (o.type === 'spin') ctl = mkNumber(cur, o.min, o.max, function (v) { S.opts[name] = String(v); settingChanged(true); });
+      else if (o.type === 'combo') ctl = mkSelect(o.vars.map(function (v) { return [v, v]; }), cur, function (v) { S.opts[name] = v; settingChanged(true); });
+      else if (o.type === 'button') { ctl = h('button', '', 'Jalankan'); ctl.onclick = function () { eng.pressButton(name); toast(name + ' dijalankan'); }; }
+      else {
+        ctl = h('input'); ctl.type = 'text'; ctl.value = cur; ctl.setAttribute('autocapitalize', 'off');
+        ctl.onchange = function () { S.opts[name] = ctl.value; settingChanged(true); };
+      }
+      det.appendChild(field(name, o.type + (o.type === 'spin' ? ' (' + o.min + '–' + o.max + ')' : ''), ctl));
+    });
+    if (!any) det.appendChild(h('div', 'small muted', 'Opsi muncul setelah mesin siap.'));
+    var rst = h('button', '', 'Reset opsi lanjutan ke bawaan'); rst.style.margin = '8px 0 12px';
+    rst.onclick = function () {
+      var o = {};
+      Object.keys(S.opts).forEach(function (k) { if (eng.options[k]) o[k] = eng.options[k].def; });
+      S.opts = {}; saveSettings(); eng.setOptions(o); renderEngineSettings(); toast('Opsi dikembalikan'); scheduleEngine();
+    };
+    det.appendChild(rst);
+    root.appendChild(det);
+    $('#tab-engine').scrollTop = scrollTop;
+  }
+
+  /* ------------------------------------------------------- jaringan NNUE */
+  function refreshNets() {
+    if (!A) return;
+    try { nets = JSON.parse(A.nets()); } catch (e) { nets = []; }
+  }
+  function useNet(name) {
+    if (!eng || !engineReady) { toast('Tunggu mesin siap'); return; }
+    var r;
+    try { r = JSON.parse(A.useNet(name)); } catch (e) { toast('Gagal memilih jaringan'); return; }
+    if (!r || !r.path) { toast('Jaringan tidak ditemukan'); return; }
+    toast('Memuat jaringan…', 4000);
+    var wasAnalyzing = analyzing;
+    analyzing = false;
+    engineReady = false;
+    eng.loadNet(r.path, function () {
+      engineReady = true;
+      A.netOk();
+      refreshNets(); renderEngineSettings();
+      analyzing = wasAnalyzing;
+      toast('Jaringan aktif: ' + name);
+      scheduleEngine(); refreshUi();
+    });
+  }
+  function deleteNet(name) {
+    if (!window.confirm('Hapus ' + name + '?')) return;
+    A.deleteNet(name); refreshNets(); renderEngineSettings();
+  }
+  window.onNetImported = function (res) {
+    if (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) { res = {}; } }
+    refreshNets(); renderEngineSettings();
+    if (res && res.ok) toast('Diimpor: ' + res.name); else toast((res && res.error) || 'Impor dibatalkan', 4000);
+  };
+
+  /* -------------------------------------------------------------- konsol */
+  var conLines = [], conDirty = false;
+  function conPush(cls, text) {
+    conLines.push({ cls: cls, text: text });
+    if (conLines.length > 300) conLines.splice(0, conLines.length - 300);
+    if (!conDirty) { conDirty = true; raf(function () { conDirty = false; if ($('#tab-console').classList.contains('on')) renderConsole(); }); }
+  }
+  function renderConsole(force) {
+    var box = $('#conLog');
+    var atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 24 || force;
+    box.textContent = '';
+    var frag = document.createDocumentFragment();
+    conLines.forEach(function (l) { frag.appendChild(h('div', l.cls, l.text)); });
+    box.appendChild(frag);
+    if (atEnd) box.scrollTop = box.scrollHeight;
+  }
+  $('#conForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var inp = $('#conIn'), cmd = inp.value.trim();
+    inp.value = '';
+    if (!cmd) return;
+    if (!eng) { conPush('err', 'Mesin belum tersedia.'); return; }
+    var err = eng.userCommand(cmd);
+    if (err) conPush('err', err);
+  });
+
+  /* ----------------------------------------------------- hubungan native */
+  function makeController() {
+    eng = new U.Controller({ send: function (c) { if (A) A.send(c); } }, {
+      onLog: function (dir, line) { conPush(dir === '>' ? 'out' : 'in', dir + ' ' + line); },
+      onInfo: onInfo,
+      onBestMove: onBestMove,
+      onState: function () { refreshUi(); },
+      onOptions: function () { renderEngineSettings(); },
+      onReady: function () {
+        engineReady = true;
+        $('#engVersion').textContent = eng.version + (netInfo ? ' · ' + netInfo.name : '');
+        applyEngineOptions();
+        refreshUi(); renderEngineSettings();
+        scheduleEngine();
+      }
+    });
+  }
+
+  window.onNativeReady = function (info) {
+    if (typeof info === 'string') { try { info = JSON.parse(info); } catch (e) { info = { ok: false, error: 'Data awal rusak' }; } }
+    if (!info.ok) { setChip('bad', 'Mesin gagal dimulai'); $('#engVersion').textContent = info.error || ''; $('#hint').textContent = info.error || 'Mesin gagal dimulai.'; return; }
+    netInfo = info.net;
+    refreshNets();
+    if (info.crashedNet) toast('Jaringan "' + info.crashedNet + '" membuat mesin berhenti, jadi dihapus. Kembali ke jaringan bawaan.', 7000);
+    if (!netInfo || !netInfo.path) { setChip('bad', 'Jaringan NNUE tidak ada'); $('#hint').textContent = 'Berkas jaringan NNUE tidak ditemukan. Impor lewat tab Mesin.'; return; }
+    makeController();
+    eng.boot(netInfo.path);
+  };
+  window.onEngineLines = function (lines) {
+    if (!eng) return;
+    for (var i = 0; i < lines.length; i++) eng.handleLine(lines[i]);
+  };
+  window.onEngineClosed = function () {
+    engineReady = false;
+    if (eng) eng.engineClosed();
+    setChip('bad', 'Mesin berhenti');
+    $('#hint').textContent = 'Mesin berhenti. Jika Anda baru mengganti jaringan NNUE, tutup lalu buka ulang aplikasi.';
+    toast('Mesin berhenti. Buka ulang aplikasi.', 6000);
+    renderLines();
+  };
+  window.onAppPause = function () { paused = true; if (eng && engineReady) eng.stop(); keepAwake(); };
+  window.onAppResume = function () { paused = false; scheduleEngine(); };
+
+  /* --------------------------------------------------------------- mulai */
+  layoutBoard();
+  renderBoard(); renderMoves(); renderStatus(); renderLines();
+  renderEngineSettings();
+  if (A) A.init();
+  else { setChip('bad', 'Pratinjau (tanpa mesin)'); $('#engVersion').textContent = 'dibuka di browser'; }
+})();
