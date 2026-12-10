@@ -1,0 +1,1 @@
+# Stockfish19-Analyzer.
