@@ -131,7 +131,7 @@
       }
       boardEl.appendChild(d);
     }
-    boardEl.className = (S.pieces === 'letters' ? 'letters ' : '') + (S.coords ? 'coords' : '');
+    boardEl.className = S.coords ? 'coords' : '';
   }
 
   function pieceNode(p) {
@@ -754,20 +754,21 @@
 
   function addManualMoves() {
     var raw = $('#manualMove').value.trim(); if (!raw) return;
-    var tokens = raw.split(/[\s,]+/).filter(Boolean), added = 0;
+    var tokens = raw.split(/[\s,]+/).filter(Boolean), added = 0, candidate = new C.Game(game.startFen);
     try {
+      for (var replay=0; replay<game.index; replay++) { var prior=candidate.pos.parseUci(game.moves[replay].uci); if (!prior) throw new Error('Riwayat langkah saat ini rusak'); candidate.play(prior); }
       for (var i=0;i<tokens.length;i++) {
         var tok=tokens[i].replace(/^\d+\.(?:\.\.)?/, '').replace(/[!?+#]+$/g,''); if (!tok) continue;
-        var legal=game.pos.legalMoves(), move=null;
-        if (/^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(tok)) move=game.pos.parseUci(tok.toLowerCase(),legal);
+        var legal=candidate.pos.legalMoves(), move=null;
+        if (/^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(tok)) move=candidate.pos.parseUci(tok.toLowerCase(),legal);
         if (!move) { var target=tok.replace(/0-0-0/g,'O-O-O').replace(/0-0/g,'O-O');
-          for(var j=0;j<legal.length;j++) if(game.pos.san(legal[j],legal).replace(/[+#]+$/g,'')===target){move=legal[j];break;}
+          for(var j=0;j<legal.length;j++) if(candidate.pos.san(legal[j],legal).replace(/[+#]+$/g,'')===target){move=legal[j];break;}
         }
         if (!move) throw new Error('Langkah tidak legal/tidak dikenal: '+tok);
-        game.play(move); added++;
+        candidate.play(move); added++;
       }
       if (!added) throw new Error('Tidak ada langkah yang dikenali');
-      $('#manualMove').value=''; afterChange(); toast(added+' langkah ditambahkan');
+      game = candidate; $('#manualMove').value=''; afterChange(); toast(added+' langkah ditambahkan');
     } catch(e) { toast(e.message,3800); }
   }
   $('#bAddMove').onclick = addManualMoves;
