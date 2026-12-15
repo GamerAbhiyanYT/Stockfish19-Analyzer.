@@ -79,13 +79,20 @@
       <div class="btnrow">
         <button id="bTakeback">Batalkan langkah terakhir</button>
         <button id="bNew">Papan baru</button>
-        <button id="bCopyFen">Salin FEN</button>
-        <button id="bPasteFen">Tempel FEN</button>
-        <button id="bCopyPgn">Salin PGN</button>
-        <button id="bImportPgn">Impor PGN</button>
-        <button id="bSharePgn">Bagikan PGN</button>
+      </div>
+      <div class="import-tools">
+        <label for="positionType">Jenis data</label>
+        <select id="positionType"><option value="pgn">PGN — riwayat permainan</option><option value="fen">FEN — posisi papan</option></select>
+        <textarea id="positionText" rows="5" spellcheck="false" placeholder="Tempel teks PGN atau FEN di sini…"></textarea>
+        <div class="btnrow"><button id="bLoadText" class="primary">Muat / Import</button><button id="bExportText">Ekspor ke textbox</button><button id="bCopyText">Salin teks</button></div>
+      </div>
+      <div class="manual-tools">
+        <label for="manualMove">Masukkan langkah (SAN atau UCI)</label>
+        <input id="manualMove" type="text" autocomplete="off" autocapitalize="off" placeholder="Contoh: e4, Nf3, e2e4">
+        <button id="bAddMove">Tambah langkah</button>
       </div>
       <div id="fenShow" class="mono small muted"></div>
+      <div class="btnrow legacy-actions" hidden><button id="bCopyFen"></button><button id="bPasteFen"></button><button id="bCopyPgn"></button><button id="bImportPgn"></button><button id="bSharePgn"></button></div>
     </div>
 
     <div class="tabbody" id="tab-engine">
