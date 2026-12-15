@@ -441,7 +441,7 @@
     var moverBefore = mover === 0 ? beforeWhite : -beforeWhite;
     var moverAfter = mover === 0 ? afterWhite : -afterWhite;
     if (isBookMove(index, uci)) return ['Book', '▤', 'book'];
-    if (best && legal.length === 1) return ['Great', '!', 'great'];
+    if (legal.length === 1) return ['Forced', '↗', 'forced'];
     if (best && moverBefore < -200 && moverAfter > moverBefore + 150) return ['Great', '!', 'great'];
     var pv = review.pv && review.pv[index], sacrifice = false, secondWhite = review.secondScores && review.secondScores[index];
     if (best && m && pv && pv.length > 1 && !(m.flags & C.F_CAP)) {
