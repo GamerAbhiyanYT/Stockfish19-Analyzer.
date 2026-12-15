@@ -186,7 +186,7 @@
     if (game.index > 0 && S.moveClassification) {
       var grade = review && review.done ? review.rows[game.index - 1] : null;
       var quickGrade = moveGrades[game.index - 1];
-      if (quickGrade && quickGrade.key !== game.uciMoves(game.index).join(' ')) quickGrade = null;
+      if (quickGrade && quickGrade.key !== (game.startFen + '|' + game.uciMoves(game.index).join(' '))) quickGrade = null;
       grade = quickGrade || grade;
       if (grade && !((grade.cls === 'brilliant' && S.hideBrilliant) || (grade.cls === 'great' && S.hideGreat) || (grade.cls === 'book' && S.hideBook))) {
         var badge = feedbackNode(grade.cls);
@@ -454,7 +454,7 @@
   }
   function startQuickMoveReview() {
     if (!S.moveClassification || !engineReady || !eng || review.active || game.index < 1) return;
-    var idx = game.index - 1, key = game.uciMoves(game.index).join(' ');
+    var idx = game.index - 1, key = game.startFen + '|' + game.uciMoves(game.index).join(' ');
     if (moveGrades[idx] && moveGrades[idx].key === key) return;
     if (quickReview) return;
     quickReview = { token: ++quickReviewSeq, index: idx, key: key, beforeWhite: null, secondWhite: null, afterWhite: null, best: null, pv: [], resumeAnalyze: analyzing };
@@ -745,7 +745,7 @@
       quickReview.best = mv;
       var afterPos = game.positionAt(quickReview.index + 1);
       eng.search({ type: 'quick-after', quickIndex: quickReview.index, quickToken: quickReview.token, startFen: game.startFen,
-        moves: game.uciMoves(quickReview.index + 1), pos: afterPos, go: 'depth ' + Math.min(16, clamp(Number(S.reviewDepth) || 16, 12, 30)),
+        moves: game.uciMoves(quickReview.index + 1), pos: afterPos, go: 'depth ' + Math.min(22, Math.max(18, Number(S.reviewDepth) || 22)),
         options: { MultiPV: 1, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false });
       return;
     }
@@ -766,7 +766,7 @@
   }
 
   function afterChange() {
-    if (quickReview && quickReview.key !== game.uciMoves(game.index).join(' ')) { quickReview = null; quickReviewSeq++; }
+    if (quickReview && quickReview.key !== (game.startFen + '|' + game.uciMoves(game.index).join(' '))) { quickReview = null; quickReviewSeq++; }
     if (review.active) { review.active = false; if (eng) eng.stop(); }
     if (review.done && (review.fen !== game.startFen || review.moves.join(' ') !== game.uciMoves(game.moves.length).join(' '))) {
       review = { active: false, done: false, index: 0, scores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
