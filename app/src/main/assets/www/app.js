@@ -51,7 +51,7 @@
     multipv: 1, threads: Math.max(1, cores), hash: 256,
     limitMode: 'inf', limitDepth: 99, limitTime: 3600, reviewDepth: 30,
     play: { on: false, color: 'w', limitStrength: true, elo: 1500, skill: 10, mode: 'time', time: 1000, depth: 10 },
-    opts: {}, flip: false, arrows: true, coords: true, pieces: 'glyph'
+    opts: {}, flip: false, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', hideBrilliant: false, hideGreat: false, hideBook: false
   };
   var S = (function () {
     var saved = store.get('settings', {}) || {}, s = JSON.parse(JSON.stringify(DEF)), k;
@@ -136,7 +136,25 @@
 
   function pieceNode(p) {
     var t = C.typeOf(p), w = C.colorOf(p) === 0;
-    var n = h('i', 'pc ' + (w ? 'w' : 'b'), S.pieces === 'letters' ? LETTER[t] : GLYPH[t] + '︎');
+    var names = {}; names[C.P] = 'p'; names[C.N] = 'n'; names[C.B] = 'b'; names[C.R] = 'r'; names[C.Q] = 'q'; names[C.K] = 'k';
+    var n = h('i', 'pc ' + (w ? 'w' : 'b') + ' piece-' + (w ? 'w' : 'b') + names[t]);
+    if (window.ChessAssets && window.ChessAssets.pieces) {
+      n.style.backgroundImage = 'url(' + window.ChessAssets.pieces + ')';
+      n.style.backgroundSize = '600% 200%';
+      var col = [C.P,C.N,C.B,C.R,C.Q,C.K].indexOf(t);
+      n.style.backgroundPosition = (col * 20) + '% ' + (w ? '0%' : '100%');
+      n.textContent = '';
+    } else n.textContent = S.pieces === 'letters' ? LETTER[t] : GLYPH[t] + '︎';
+    return n;
+  }
+
+  var FEEDBACK_POS = { brilliant:[0,0], great:[1,0], best:[2,0], excellent:[3,0], good:[4,0], mistake:[5,0], inaccuracy:[0,1], miss:[1,1], forced:[2,1], book:[3,1], blunder:[4,1], tricky:[5,1] };
+  function feedbackNode(kind) {
+    var xy = FEEDBACK_POS[kind]; if (!xy || !window.ChessAssets || !window.ChessAssets.feedback) return null;
+    var n = h('span', 'feedback-icon fb-' + kind);
+    n.style.backgroundImage = 'url(' + window.ChessAssets.feedback + ')';
+    n.style.backgroundSize = '600% 200%';
+    n.style.backgroundPosition = (xy[0] * 20) + '% ' + (xy[1] * 100) + '%';
     return n;
   }
 
@@ -162,6 +180,13 @@
       var old = el.querySelector('.pc');
       if (old) el.removeChild(old);
       if (p) el.appendChild(pieceNode(p));
+    }
+    if (review && review.done && game.index > 0) {
+      var grade = review.rows[game.index - 1];
+      if (grade && !((grade.cls === 'brilliant' && S.hideBrilliant) || (grade.cls === 'great' && S.hideGreat) || (grade.cls === 'book' && S.hideBook))) {
+        var badge = feedbackNode(grade.cls);
+        if (badge) { badge.classList.add('board-feedback'); sqEls[game.moves[game.index - 1].to].appendChild(badge); }
+      }
     }
   }
 
@@ -266,30 +291,22 @@
   function renderArrows() {
     while (arrowsEl.firstChild) arrowsEl.removeChild(arrowsEl.firstChild);
     if (!S.arrows || !an.job || an.job.cancelled || game.status()) return;
-    var n = Math.min(3, S.multipv);
-    for (var i = n; i >= 1; i--) {
-      var ln = an.lines[i];
-      if (!ln || !ln.pv || !ln.pv.length) continue;
-      var u = ln.pv[0];
-      var from = C.sqFrom(u.substr(0, 2)), to = C.sqFrom(u.substr(2, 2));
-      var a = center(from), b = center(to);
-      var dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
-      var head = 0.34, w = i === 1 ? 0.15 : 0.11;
-      var ex = b.x - ux * head, ey = b.y - uy * head;
-      var g = document.createElementNS(SVGNS, 'g');
-      g.setAttribute('opacity', i === 1 ? '0.92' : '0.62');
-      var line = document.createElementNS(SVGNS, 'line');
-      line.setAttribute('x1', a.x + ux * 0.18); line.setAttribute('y1', a.y + uy * 0.18);
-      line.setAttribute('x2', ex); line.setAttribute('y2', ey);
-      line.setAttribute('stroke', ARROW_COLORS[i - 1]); line.setAttribute('stroke-width', w);
-      line.setAttribute('stroke-linecap', 'round');
-      var tri = document.createElementNS(SVGNS, 'polygon');
-      var px = -uy, py = ux, hw = 0.24;
-      tri.setAttribute('points', [b.x - ux * 0.04, b.y - uy * 0.04, ex + px * hw, ey + py * hw, ex - px * hw, ey - py * hw].join(' '));
-      tri.setAttribute('fill', ARROW_COLORS[i - 1]);
-      g.appendChild(line); g.appendChild(tri);
-      arrowsEl.appendChild(g);
-    }
+    var lineIndex = S.arrowMode === 'alternative' ? 2 : 1;
+    var ln = an.lines[lineIndex] || (lineIndex === 2 ? null : an.lines[1]);
+    if (!ln || !ln.pv || !ln.pv.length) return;
+    var u = ln.pv[0], from = C.sqFrom(u.substr(0, 2)), to = C.sqFrom(u.substr(2, 2));
+    var a = center(from), b = center(to), dx = b.x - a.x, dy = b.y - a.y;
+    var knight = Math.abs(dx) * Math.abs(dy) === 2;
+    var path = document.createElementNS(SVGNS, 'path');
+    var startX = a.x + (dx === 0 ? 0 : Math.sign(dx) * 0.16), startY = a.y + (dy === 0 ? 0 : Math.sign(dy) * 0.16);
+    var endX = b.x - (dx === 0 ? 0 : Math.sign(dx) * 0.25), endY = b.y - (dy === 0 ? 0 : Math.sign(dy) * 0.25);
+    var d = knight ? ('M '+startX+' '+startY+' L '+endX+' '+startY+' L '+endX+' '+endY) : ('M '+startX+' '+startY+' L '+endX+' '+endY);
+    path.setAttribute('d', d); path.setAttribute('fill','none'); path.setAttribute('stroke',ARROW_COLORS[0]);
+    path.setAttribute('stroke-width','0.14'); path.setAttribute('stroke-linecap','round'); path.setAttribute('stroke-linejoin','round');
+    var marker = document.createElementNS(SVGNS,'marker'); marker.setAttribute('id','arrowHead'); marker.setAttribute('markerWidth','5'); marker.setAttribute('markerHeight','5'); marker.setAttribute('refX','4'); marker.setAttribute('refY','2.5'); marker.setAttribute('orient','auto'); marker.setAttribute('markerUnits','userSpaceOnUse');
+    var tri=document.createElementNS(SVGNS,'path'); tri.setAttribute('d','M0,0 L5,2.5 L0,5 Z'); tri.setAttribute('fill',ARROW_COLORS[0]); marker.appendChild(tri);
+    var defs=document.createElementNS(SVGNS,'defs'); defs.appendChild(marker); arrowsEl.appendChild(defs);
+    path.setAttribute('marker-end','url(#arrowHead)'); arrowsEl.appendChild(path);
   }
 
   /* ------------------------------------------------------------- status */
@@ -394,11 +411,13 @@
     });
     box.appendChild(summary);
     review.rows.forEach(function (r) {
+      if ((r.cls === 'brilliant' && S.hideBrilliant) || (r.cls === 'great' && S.hideGreat) || (r.cls === 'book' && S.hideBook)) return;
       var move = game.moves[r.index], row = h('button', 'review-row ' + r.cls);
       row.type = 'button';
       row.appendChild(h('span', 'review-number', String(Math.floor(r.index / 2) + game.start.full) + (r.index % 2 ? '…' : '.')));
       row.appendChild(h('strong', 'review-san', move.san));
-      row.appendChild(h('span', 'review-grade', r.symbol + ' ' + r.label));
+      var badge = feedbackNode(r.cls); if (badge) row.appendChild(badge);
+      row.appendChild(h('span', 'review-grade', r.label));
       row.appendChild(h('span', 'review-loss', r.loss + ' cp'));
       row.onclick = (function (n) { return function () { game.goto(n + 1); afterChange(); }; })(r.index);
       box.appendChild(row);
@@ -642,10 +661,12 @@
   $('#reviewDepth').onchange = function () { S.reviewDepth = clamp(Number(this.value) || 14, 8, 30); saveSettings(); };
 
   function newGame(fen) {
+    try { game = new C.Game(fen || C.START_FEN); } catch (e) { toast('FEN tidak valid: ' + e.message, 3600); return false; }
+    analyzing = false; paused = false;
     review = { active: false, done: false, index: 0, scores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
-
-    try { game = new C.Game(fen); } catch (e) { toast('FEN tidak valid: ' + e.message, 3600); return false; }
-    if (eng) eng.newGame();
+    selected = -1; selMoves = []; drag = null; promoPending = null;
+    $('#reviewResults').textContent = '';
+    if (eng) { eng.stop(); eng.newGame(); }
     if (S.play.on) S.flip = S.play.color === 'b';
     saveSettings(); layoutBoard();
     afterChange();
@@ -707,30 +728,49 @@
     game.moves.length = game.index;
     afterChange();
   };
-  $('#bCopyFen').onclick = function () { copyText(game.pos.fen()); };
-  $('#bPasteFen').onclick = function () {
-    pasteText(function (t) {
-      t = t.trim();
-      if (!t) { toast('Clipboard kosong'); return; }
-      if (newGame(t)) toast('Posisi dimuat');
-    });
-  };
-  $('#bCopyPgn').onclick = function () { copyText(game.pgn()); };
-  $('#bImportPgn').onclick = function () {
-    var pasted = window.prompt('Tempel PGN permainan di sini:');
-    if (!pasted) return;
+  function loadPositionText() {
+    var type = $('#positionType').value, raw = $('#positionText').value.trim();
+    if (!raw) { toast('Tempel teks PGN atau FEN terlebih dahulu'); return; }
     try {
-      var imported = importPgnText(pasted);
-      game = imported;
-      game.goto(game.moves.length);
-      if (eng) eng.newGame();
-      afterChange();
-      toast('PGN berhasil dimuat · ' + game.moves.length + ' langkah');
-    } catch (e) { toast('PGN gagal dibaca: ' + e.message, 4200); }
-  };
-  $('#bSharePgn').onclick = function () {
-    if (A && A.share) A.share(game.pgn()); else copyText(game.pgn());
-  };
+      if (type === 'fen') { if (newGame(raw)) toast('FEN berhasil dimuat'); }
+      else {
+        var imported = importPgnText(raw); game = imported; game.goto(game.moves.length);
+        analyzing = false; review = { active:false, done:false, index:0, scores:[], best:[], rows:[], moves:[], fen:'', depth:14 };
+        if (eng) { eng.stop(); eng.newGame(); } afterChange();
+        toast('PGN berhasil dimuat · ' + game.moves.length + ' langkah');
+      }
+    } catch (e) { toast((type === 'fen' ? 'FEN' : 'PGN') + ' tidak valid: ' + e.message, 4200); }
+  }
+  function exportPositionText() { $('#positionText').value = $('#positionType').value === 'fen' ? game.pos.fen() : game.pgn(); }
+  $('#bLoadText').onclick = loadPositionText;
+  $('#bExportText').onclick = exportPositionText;
+  $('#bCopyText').onclick = function () { copyText($('#positionText').value || ($('#positionType').value === 'fen' ? game.pos.fen() : game.pgn())); };
+  $('#bCopyFen').onclick = function () { $('#positionType').value='fen'; exportPositionText(); copyText($('#positionText').value); };
+  $('#bPasteFen').onclick = function () { $('#positionType').value='fen'; loadPositionText(); };
+  $('#bCopyPgn').onclick = function () { $('#positionType').value='pgn'; exportPositionText(); copyText($('#positionText').value); };
+  $('#bImportPgn').onclick = function () { $('#positionType').value='pgn'; loadPositionText(); };
+  $('#bSharePgn').onclick = function () { if (A && A.share) A.share(game.pgn()); else copyText(game.pgn()); };
+
+  function addManualMoves() {
+    var raw = $('#manualMove').value.trim(); if (!raw) return;
+    var tokens = raw.split(/[\s,]+/).filter(Boolean), added = 0;
+    try {
+      for (var i=0;i<tokens.length;i++) {
+        var tok=tokens[i].replace(/^\d+\.(?:\.\.)?/, '').replace(/[!?+#]+$/g,''); if (!tok) continue;
+        var legal=game.pos.legalMoves(), move=null;
+        if (/^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(tok)) move=game.pos.parseUci(tok.toLowerCase(),legal);
+        if (!move) { var target=tok.replace(/0-0-0/g,'O-O-O').replace(/0-0/g,'O-O');
+          for(var j=0;j<legal.length;j++) if(game.pos.san(legal[j],legal).replace(/[+#]+$/g,'')===target){move=legal[j];break;}
+        }
+        if (!move) throw new Error('Langkah tidak legal/tidak dikenal: '+tok);
+        game.play(move); added++;
+      }
+      if (!added) throw new Error('Tidak ada langkah yang dikenali');
+      $('#manualMove').value=''; afterChange(); toast(added+' langkah ditambahkan');
+    } catch(e) { toast(e.message,3800); }
+  }
+  $('#bAddMove').onclick = addManualMoves;
+  $('#manualMove').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();addManualMoves();}});
 
   /* ---------------------------------------------------------------- tab */
   Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) {
@@ -851,9 +891,13 @@
     root.appendChild(sN);
 
     var sV = section('Tampilan');
-    sV.appendChild(field('Panah langkah terbaik', null, mkSwitch(S.arrows, function (v) { S.arrows = v; saveSettings(); renderArrows(); })));
+    sV.appendChild(field('Panah langkah', null, mkSwitch(S.arrows, function (v) { S.arrows = v; saveSettings(); renderArrows(); })));
+    sV.appendChild(field('Mode panah', 'Top Lanjutan = langkah terbaik · Top Alternatif = kandidat kedua', mkSelect([['continuation','Top Lanjutan'],['alternative','Top Alternatif']], S.arrowMode, function(v){S.arrowMode=v;saveSettings();renderArrows();})));
+    sV.appendChild(field('Sembunyikan Brilliant', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideBrilliant, function(v){S.hideBrilliant=v;saveSettings();renderBoard();renderReview();})));
+    sV.appendChild(field('Sembunyikan Great', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideGreat, function(v){S.hideGreat=v;saveSettings();renderBoard();renderReview();})));
+    sV.appendChild(field('Sembunyikan Book', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideBook, function(v){S.hideBook=v;saveSettings();renderBoard();renderReview();})));
     sV.appendChild(field('Koordinat papan', null, mkSwitch(S.coords, function (v) { S.coords = v; saveSettings(); layoutBoard(); renderBoard(); })));
-    sV.appendChild(field('Gaya bidak', 'Pakai "Huruf" bila simbol bidak tidak tampil', mkSelect([['glyph', 'Simbol'], ['letters', 'Huruf']], S.pieces, function (v) { S.pieces = v; saveSettings(); layoutBoard(); renderBoard(); })));
+    sV.appendChild(h('div','small muted','Bidak menggunakan gambar dari paket aset yang kamu kirim.'));
     root.appendChild(sV);
 
     // Semua opsi UCI yang dilaporkan mesin
