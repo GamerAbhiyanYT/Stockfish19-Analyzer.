@@ -784,8 +784,13 @@
     if (analyzing && an.done) { an = freshAn(); scheduleEngine(); return; }
     analyzing = !analyzing;
     if (!analyzing) { an.job = an.job; }
+    // Jangan biarkan toggle analisis membatalkan penilaian langkah dan meninggalkan
+    // quickReview menggantung. Penilaian aktif dimulai ulang setelah status tombol berubah.
+    if (quickReview) { quickReview = null; quickReviewSeq++; }
     scheduleEngine();
     renderLines();
+    if (S.moveClassification && game.index > 0 && game.index === game.moves.length)
+      startQuickMoveReview();
   };
 
   $('#bReview').onclick = startReview;
