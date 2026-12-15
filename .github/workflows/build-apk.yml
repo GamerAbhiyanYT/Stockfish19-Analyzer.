@@ -19,6 +19,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Validasi JavaScript dan aturan catur
+        run: |
+          node --check app/src/main/assets/www/app.js
+          node --check app/src/main/assets/www/assets.js
+          node tools/perft_test.js
+          node tools/engine_test.js
       - name: Bangun APK (mengunduh jaringan NNUE resmi + kompilasi Stockfish dengan NDK)
         run: |
           chmod +x gradlew
