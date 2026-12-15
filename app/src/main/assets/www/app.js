@@ -407,6 +407,7 @@
     review.rows.forEach(function (r) { counts[r.label] = (counts[r.label] || 0) + 1; });
     var summary = h('div', 'review-summary');
     ['Brilliant','Great','Best','Excellent','Good','Inaccuracy','Mistake','Blunder'].forEach(function (name) {
+      if ((name === 'Brilliant' && S.hideBrilliant) || (name === 'Great' && S.hideGreat) || (name === 'Book' && S.hideBook)) return;
       if (counts[name]) summary.appendChild(h('span', 'review-pill ' + name.toLowerCase(), name + ' ' + counts[name]));
     });
     box.appendChild(summary);
@@ -570,7 +571,7 @@
   function makeAnalyzeJob() {
     var j = jobBase('analyze');
     j.go = goString(S.limitMode, S.limitDepth, S.limitTime);
-    j.options = { MultiPV: S.multipv, UCI_LimitStrength: 'false', 'Skill Level': 20 };
+    j.options = { MultiPV: Math.max(S.multipv, S.arrowMode === 'alternative' ? 2 : 1), UCI_LimitStrength: 'false', 'Skill Level': 20 };
     return j;
   }
 
@@ -662,7 +663,7 @@
 
   function newGame(fen) {
     try { game = new C.Game(fen || C.START_FEN); } catch (e) { toast('FEN tidak valid: ' + e.message, 3600); return false; }
-    analyzing = false; paused = false;
+    analyzing = false; paused = false; S.play.on = false;
     review = { active: false, done: false, index: 0, scores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
     selected = -1; selMoves = []; drag = null; promoPending = null;
     $('#reviewResults').textContent = '';
