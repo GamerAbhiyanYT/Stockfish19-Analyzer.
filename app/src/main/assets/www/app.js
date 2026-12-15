@@ -365,7 +365,7 @@
   function freshAn() { return { job: null, lines: {}, depth: 0, seldepth: 0, nps: 0, nodes: 0, hashfull: 0, time: 0, done: false }; }
 
   // Analisis per langkah: evaluasi posisi sebelum dan sesudah setiap ply.
-  var review = { active: false, done: false, index: 0, scores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
+  var review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
   var moveGrades = Object.create(null), quickReview = null, quickReviewSeq = 0;
   function reviewScore(sc, turn) {
     if (!sc) return null;
@@ -378,7 +378,7 @@
     var pos = game.positionAt(index);
     return { type: 'review', reviewIndex: index, startFen: game.startFen,
       moves: game.uciMoves(index), pos: pos, go: 'depth ' + review.depth,
-      options: { MultiPV: 1, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
+      options: { MultiPV: 2, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
   }
   var OPENING_BOOK_LINES = [
     'e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8e7',
@@ -435,12 +435,15 @@
     if (isBookMove(index, uci)) return ['Book', '▤', 'book'];
     if (best && legal.length === 1) return ['Great', '!', 'great'];
     if (best && moverBefore < -200 && moverAfter > moverBefore + 150) return ['Great', '!', 'great'];
-    var pv = review.pv && review.pv[index], sacrifice = false;
+    var pv = review.pv && review.pv[index], sacrifice = false, secondWhite = review.secondScores && review.secondScores[index];
     if (best && m && pv && pv.length > 1 && !(m.flags & C.F_CAP)) {
       var reply = after.parseUci(pv[1]);
       sacrifice = !!(reply && reply.to === m.to && (reply.flags & C.F_CAP) && C.typeOf(after.board[m.to]) > C.P);
     }
-    if (best && sacrifice && loss <= 30) return ['Brilliant', '!!', 'brilliant'];
+    var secondMover = secondWhite === null || secondWhite === undefined ? null : (mover === 0 ? secondWhite : -secondWhite);
+    var clearlyBest = secondMover !== null && moverBefore - secondMover >= 50;
+    if (best && sacrifice && clearlyBest && moverAfter >= moverBefore - 30 && loss <= 30)
+      return ['Brilliant', '!!', 'brilliant'];
     if (best && loss <= 2) return ['Best', '★', 'best'];
     if (loss <= 15) return ['Excellent', '✓', 'excellent'];
     if (loss <= 35) return ['Good', '✓', 'good'];
@@ -530,7 +533,7 @@
     if (!engineReady || !game.moves.length) { toast('Mainkan langkah atau impor PGN terlebih dahulu'); return; }
     if (review.active) { review.active = false; eng.stop(); renderReview(); return; }
     analyzing = false;
-    review = { active: true, done: false, index: 0, scores: [], best: [], rows: [],
+    review = { active: true, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [],
       moves: game.uciMoves(game.moves.length), fen: game.startFen,
       depth: clamp(Number(S.reviewDepth) || 14, 8, 30) };
     eng.search(reviewJob(0));
@@ -573,8 +576,12 @@
   function onInfo(job, info) {
     if (job.cancelled) return;
     if (job.type === 'review') {
-      if (info.score && !info.score.bound) review.scores[job.reviewIndex] = reviewScore(info.score, job.pos.turn);
-      if (info.pv && info.pv.length) review.pv = review.pv || [], review.pv[job.reviewIndex] = info.pv.slice();
+      if (info.score && !info.score.bound) {
+        var reviewMpv = info.multipv || 1;
+        if (reviewMpv === 1) review.scores[job.reviewIndex] = reviewScore(info.score, job.pos.turn);
+        else if (reviewMpv === 2) { review.secondScores = review.secondScores || []; review.secondScores[job.reviewIndex] = reviewScore(info.score, job.pos.turn); }
+      }
+      if ((info.multipv || 1) === 1 && info.pv && info.pv.length) review.pv = review.pv || [], review.pv[job.reviewIndex] = info.pv.slice();
       if (info.depth !== undefined) { review.depthNow = info.depth; renderReview(); }
       return;
     }
