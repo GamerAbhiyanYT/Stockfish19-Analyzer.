@@ -179,6 +179,8 @@
       el.className = cls;
       var old = el.querySelector('.pc');
       if (old) el.removeChild(old);
+      var oldBadge = el.querySelector('.board-feedback');
+      if (oldBadge) el.removeChild(oldBadge);
       if (p) el.appendChild(pieceNode(p));
     }
     if (review && review.done && game.index > 0) {
@@ -894,7 +896,7 @@
 
     var sV = section('Tampilan');
     sV.appendChild(field('Panah langkah', null, mkSwitch(S.arrows, function (v) { S.arrows = v; saveSettings(); renderArrows(); })));
-    sV.appendChild(field('Mode panah', 'Top Lanjutan = langkah terbaik · Top Alternatif = kandidat kedua', mkSelect([['continuation','Top Lanjutan'],['alternative','Top Alternatif']], S.arrowMode, function(v){S.arrowMode=v;saveSettings();renderArrows();})));
+    sV.appendChild(field('Mode panah', 'Top Lanjutan = langkah terbaik · Top Alternatif = kandidat kedua', mkSelect([['continuation','Top Lanjutan'],['alternative','Top Alternatif']], S.arrowMode, function(v){S.arrowMode=v;settingChanged(true);})));
     sV.appendChild(field('Sembunyikan Brilliant', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideBrilliant, function(v){S.hideBrilliant=v;saveSettings();renderBoard();renderReview();})));
     sV.appendChild(field('Sembunyikan Great', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideGreat, function(v){S.hideGreat=v;saveSettings();renderBoard();renderReview();})));
     sV.appendChild(field('Sembunyikan Book', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideBook, function(v){S.hideBook=v;saveSettings();renderBoard();renderReview();})));
