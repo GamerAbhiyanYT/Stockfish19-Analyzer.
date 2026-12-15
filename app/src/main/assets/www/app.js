@@ -412,12 +412,12 @@
     });
     box.appendChild(summary);
     review.rows.forEach(function (r) {
-      if ((r.cls === 'brilliant' && S.hideBrilliant) || (r.cls === 'great' && S.hideGreat) || (r.cls === 'book' && S.hideBook)) return;
       var move = game.moves[r.index], row = h('button', 'review-row ' + r.cls);
       row.type = 'button';
       row.appendChild(h('span', 'review-number', String(Math.floor(r.index / 2) + game.start.full) + (r.index % 2 ? '…' : '.')));
       row.appendChild(h('strong', 'review-san', move.san));
-      var badge = feedbackNode(r.cls); if (badge) row.appendChild(badge);
+      var hiddenGrade = (r.cls === 'brilliant' && S.hideBrilliant) || (r.cls === 'great' && S.hideGreat) || (r.cls === 'book' && S.hideBook);
+      var badge = hiddenGrade ? null : feedbackNode(r.cls); if (badge) row.appendChild(badge);
       row.appendChild(h('span', 'review-grade', r.label));
       row.appendChild(h('span', 'review-loss', r.loss + ' cp'));
       row.onclick = (function (n) { return function () { game.goto(n + 1); afterChange(); }; })(r.index);
