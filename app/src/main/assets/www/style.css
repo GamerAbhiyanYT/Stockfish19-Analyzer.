@@ -47,7 +47,12 @@ button.primary.stop { background: #b9473f; border-color: #e0675d; color: #fff; }
 .coords .sq .cf, .coords .sq .cr { position: absolute; font: 700 9.5px system-ui, sans-serif; opacity: .85; pointer-events: none; }
 .sq .cf { right: 2px; bottom: 1px; } .sq .cr { left: 2px; top: 1px; }
 .sq.l .cf, .sq.l .cr { color: var(--dark); } .sq.d .cf, .sq.d .cr { color: var(--light); }
-.pc { position: relative; z-index: 1; font-family: var(--glyph); font-size: calc(var(--bs) / 8 * .84); line-height: 1; pointer-events: none; }
+.pc { position: relative; z-index: 1; display:block; width:88%; height:88%; background-repeat:no-repeat; background-size:600% 200%; pointer-events:none; }
+.pc.w,.pc.b { color:transparent; -webkit-text-stroke:0; text-shadow:none; }
+#ghost .pc { width:calc(var(--bs) / 8 * 1.12); height:calc(var(--bs) / 8 * 1.12); }
+.feedback-icon { display:inline-block; width:22px; height:22px; flex:none; background-repeat:no-repeat; background-size:600% 200%; vertical-align:middle; }
+.board-feedback { position:absolute; z-index:5; top:1px; right:1px; width:28%; height:28%; min-width:14px; min-height:14px; border-radius:50%; background-color:rgba(255,255,255,.9); box-shadow:0 1px 3px #0008; }
+.review-row .feedback-icon { width:24px; height:24px; }
 .pc.w { color: #fff; -webkit-text-stroke: 1.1px #1b1b1b; text-shadow: 0 1px 2px rgba(0,0,0,.45); paint-order: stroke fill; }
 .pc.b { color: #1d1d1d; -webkit-text-stroke: .8px #e9e9e9; text-shadow: 0 1px 2px rgba(0,0,0,.35); paint-order: stroke fill; }
 .letters .pc { font: 800 calc(var(--bs) / 8 * .5) system-ui, sans-serif; width: 78%; height: 78%; border-radius: 50%; display: flex; align-items: center; justify-content: center; -webkit-text-stroke: 0; text-shadow: none; }
@@ -153,3 +158,9 @@ details.sect summary { cursor: pointer; font-weight: 600; padding-bottom: 10px; 
 .review-san { min-width:42px; }
 .review-grade { flex:1; font-size:12px; font-weight:700; }
 .review-loss { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
+
+.import-tools,.manual-tools { display:flex; flex-direction:column; gap:8px; padding:10px 0; border-top:1px solid var(--line); }
+.import-tools label,.manual-tools label { color:var(--muted); font-size:12px; font-weight:600; }
+.import-tools select,.import-tools textarea,.manual-tools input { width:100%; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:9px; padding:10px; font:inherit; }
+.import-tools textarea { min-height:112px; resize:vertical; font:12px/1.45 ui-monospace,monospace; }
+.manual-tools .btnrow { margin:0; }
