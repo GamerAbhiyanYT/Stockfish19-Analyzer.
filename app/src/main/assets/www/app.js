@@ -185,7 +185,9 @@
     }
     if (review && review.done && game.index > 0) {
       var grade = review.rows[game.index - 1];
-      grade = moveGrades[game.index - 1] || grade;
+      var quickGrade = moveGrades[game.index - 1];
+      if (quickGrade && quickGrade.key !== game.uciMoves(game.index).join(' ')) quickGrade = null;
+      grade = quickGrade || grade;
       if (grade && !((grade.cls === 'brilliant' && S.hideBrilliant) || (grade.cls === 'great' && S.hideGreat) || (grade.cls === 'book' && S.hideBook))) {
         var badge = feedbackNode(grade.cls);
         if (badge) { badge.classList.add('board-feedback'); sqEls[game.moves[game.index - 1].to].appendChild(badge); }
@@ -414,13 +416,23 @@
     var before = game.positionAt(index), after = game.positionAt(index + 1);
     var mover = before.turn, uci = review.moves[index], m = before.parseUci(uci);
     var best = bestMove === uci, legal = before.legalMoves();
+    var beforeWhite = review.scores[index], afterWhite = review.scores[index + 1];
+    var moverBefore = mover === 0 ? beforeWhite : -beforeWhite;
+    var moverAfter = mover === 0 ? afterWhite : -afterWhite;
     if (isBookMove(index, uci)) return ['Book', '▤', 'book'];
     if (best && legal.length === 1) return ['Great', '!', 'great'];
+    if (best && moverBefore < -200 && moverAfter > moverBefore + 150) return ['Great', '!', 'great'];
+    var pv = review.pv && review.pv[index], sacrifice = false;
+    if (best && m && pv && pv.length > 1 && !(m.flags & C.F_CAP)) {
+      var reply = after.parseUci(pv[1]);
+      sacrifice = !!(reply && reply.to === m.to && (reply.flags & C.F_CAP) && C.typeOf(after.board[m.to]) > C.P);
+    }
+    if (best && sacrifice && loss <= 30) return ['Brilliant', '!!', 'brilliant'];
     if (best && loss <= 2) return ['Best', '★', 'best'];
-    if (best && loss <= 12) return ['Great', '!', 'great'];
-    if (loss <= 20) return ['Excellent', '✓', 'excellent'];
-    if (loss <= 40) return ['Good', '✓', 'good'];
+    if (loss <= 15) return ['Excellent', '✓', 'excellent'];
+    if (loss <= 35) return ['Good', '✓', 'good'];
     if (loss <= 100) return ['Inaccuracy', '?!', 'inaccuracy'];
+    if (moverBefore > 300 && moverAfter > 0 && loss > 100) return ['Miss', '×', 'miss'];
     if (loss <= 200) return ['Mistake', '?', 'mistake'];
     return ['Blunder', '??', 'blunder'];
   }
@@ -723,6 +735,7 @@
   }
 
   function afterChange() {
+    if (quickReview && quickReview.key !== game.uciMoves(game.index).join(' ')) quickReview = null;
     if (review.active) { review.active = false; if (eng) eng.stop(); }
     if (review.done && (review.fen !== game.startFen || review.moves.join(' ') !== game.uciMoves(game.moves.length).join(' '))) {
       review = { active: false, done: false, index: 0, scores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
