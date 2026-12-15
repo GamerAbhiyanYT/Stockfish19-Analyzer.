@@ -185,6 +185,7 @@
     }
     if (review && review.done && game.index > 0) {
       var grade = review.rows[game.index - 1];
+      grade = moveGrades[game.index - 1] || grade;
       if (grade && !((grade.cls === 'brilliant' && S.hideBrilliant) || (grade.cls === 'great' && S.hideGreat) || (grade.cls === 'book' && S.hideBook))) {
         var badge = feedbackNode(grade.cls);
         if (badge) { badge.classList.add('board-feedback'); sqEls[game.moves[game.index - 1].to].appendChild(badge); }
@@ -304,9 +305,10 @@
     var endX = b.x - (dx === 0 ? 0 : Math.sign(dx) * 0.25), endY = b.y - (dy === 0 ? 0 : Math.sign(dy) * 0.25);
     var d = knight ? ('M '+startX+' '+startY+' L '+endX+' '+startY+' L '+endX+' '+endY) : ('M '+startX+' '+startY+' L '+endX+' '+endY);
     path.setAttribute('d', d); path.setAttribute('fill','none'); path.setAttribute('stroke',ARROW_COLORS[0]);
-    path.setAttribute('stroke-width','0.14'); path.setAttribute('stroke-linecap','round'); path.setAttribute('stroke-linejoin','round');
-    var marker = document.createElementNS(SVGNS,'marker'); marker.setAttribute('id','arrowHead'); marker.setAttribute('markerWidth','5'); marker.setAttribute('markerHeight','5'); marker.setAttribute('refX','4'); marker.setAttribute('refY','2.5'); marker.setAttribute('orient','auto'); marker.setAttribute('markerUnits','userSpaceOnUse');
-    var tri=document.createElementNS(SVGNS,'path'); tri.setAttribute('d','M0,0 L5,2.5 L0,5 Z'); tri.setAttribute('fill',ARROW_COLORS[0]); marker.appendChild(tri);
+    // Lebar relatif terhadap petak: tetap terlihat jelas tetapi tidak menutupi bidak.
+    path.setAttribute('stroke-width','0.045'); path.setAttribute('stroke-linecap','round'); path.setAttribute('stroke-linejoin','round');
+    var marker = document.createElementNS(SVGNS,'marker'); marker.setAttribute('id','arrowHead'); marker.setAttribute('markerWidth','0.24'); marker.setAttribute('markerHeight','0.24'); marker.setAttribute('refX','0.21'); marker.setAttribute('refY','0.12'); marker.setAttribute('orient','auto'); marker.setAttribute('markerUnits','userSpaceOnUse');
+    var tri=document.createElementNS(SVGNS,'path'); tri.setAttribute('d','M0,0 L0.24,0.12 L0,0.24 Z'); tri.setAttribute('fill',ARROW_COLORS[0]); marker.appendChild(tri);
     var defs=document.createElementNS(SVGNS,'defs'); defs.appendChild(marker); arrowsEl.appendChild(defs);
     path.setAttribute('marker-end','url(#arrowHead)'); arrowsEl.appendChild(path);
   }
@@ -355,10 +357,12 @@
 
   // Analisis per langkah: evaluasi posisi sebelum dan sesudah setiap ply.
   var review = { active: false, done: false, index: 0, scores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
+  var moveGrades = Object.create(null), quickReview = null;
   function reviewScore(sc, turn) {
     if (!sc) return null;
-    var v = sc.type === 'mate' ? (sc.value > 0 ? 30000 : -30000) : sc.value;
-    return v * (turn === 0 ? 1 : -1); // selalu sudut pandang Putih
+    // UCI score selalu dikonversi ke sudut pandang Putih agar posisi sebelum/sesudah
+    // dapat dibandingkan tanpa membalik tanda secara keliru.
+    return sc.type === 'mate' ? (sc.value > 0 ? 30000 : -30000) : sc.value;
   }
   function reviewJob(index) {
     var pos = game.positionAt(index);
@@ -366,23 +370,87 @@
       moves: game.uciMoves(index), pos: pos, go: 'depth ' + review.depth,
       options: { MultiPV: 1, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
   }
-  function reviewClass(index, loss, bestMove) {
-    var uci = review.moves[index], before = game.positionAt(index), after = game.positionAt(index + 1);
+  var OPENING_BOOK_LINES = [
+    'e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8e7',
+    'e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6',
+    'd2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c1g5 f8e7 e2e3 e8g8',
+    'd2d4 g8f6 c2c4 g7g6 b1c3 f8g7 e2e4 d7d6',
+    'e2e4 e7e6 d2d4 d7d5 b1c3 f8b4',
+    'e2e4 c7c6 d2d4 d7d5 b1c3 d5e4 c3e4 c8f5',
+    'g1f3 d7d5 g2g3 g8f6 f1g2 e7e6 e1g1 f8e7 d2d3 e8g8',
+    'c2c4 e7e5 b1c3 g8f6 g2g3 d7d5'
+  ].map(function (s) { return s.split(' '); });
+  function isBookMove(index, uci) {
+    var prefix = game.uciMoves(index).concat([uci]);
+    return prefix.length <= 10 && OPENING_BOOK_LINES.some(function (line) {
+      return prefix.length <= line.length && prefix.every(function (m, i) { return line[i] === m; });
+    });
+  }
+  function classifyMove(before, after, uci, bestMove, bestPv, beforeWhite, afterWhite, index) {
     var mover = before.turn, m = before.parseUci(uci), best = bestMove === uci;
-    var piece = m ? after.board[m.to] : 0, type = C.typeOf(piece);
-    var values = {}; values[C.N] = 320; values[C.B] = 330; values[C.R] = 500; values[C.Q] = 900; values[C.K] = 20000;
-    var attacked = !!(m && type > C.P && after._attacked(m.to, 1 - mover));
-    var defended = !!(m && after._attacked(m.to, mover));
-    var sacrifice = attacked && !defended && (values[type] || 0) >= 320 && !(m.flags & C.F_CAP);
-    if (best && sacrifice && loss <= 10) return ['Brilliant', '!!', 'brilliant'];
+    if (isBookMove(index, uci)) return ['Book', '▤', 'book'];
+    var moverBefore = mover === 0 ? beforeWhite : -beforeWhite;
+    var moverAfter = mover === 0 ? afterWhite : -afterWhite;
+    var loss = Math.max(0, moverBefore - moverAfter);
+    var legal = before.legalMoves();
+    if (best && legal.length === 1) return ['Great', '!', 'great'];
+    if (best && moverBefore < -200 && moverAfter > moverBefore + 150) return ['Great', '!', 'great'];
+    var sacrifice = false;
+    if (best && m && bestPv && bestPv.length > 1 && !(m.flags & C.F_CAP)) {
+      var reply = after.parseUci(bestPv[1]);
+      var movingPiece = after.board[m.to], pieceType = C.typeOf(movingPiece);
+      sacrifice = !!(reply && reply.to === m.to && (reply.flags & C.F_CAP) && pieceType > C.P);
+    }
+    if (best && sacrifice && loss <= 30) return ['Brilliant', '!!', 'brilliant'];
+    if (best && loss <= 2) return ['Best', '★', 'best'];
+    if (loss <= 15) return ['Excellent', '✓', 'excellent'];
+    if (loss <= 35) return ['Good', '✓', 'good'];
+    if (loss <= 100) return ['Inaccuracy', '?!', 'inaccuracy'];
+    if (moverBefore > 300 && moverAfter > 0 && loss > 100) return ['Miss', '×', 'miss'];
+    if (loss <= 200) return ['Mistake', '?', 'mistake'];
+    return ['Blunder', '??', 'blunder'];
+  }
+  function reviewClass(index, loss, bestMove) {
+    var before = game.positionAt(index), after = game.positionAt(index + 1);
+    var mover = before.turn, uci = review.moves[index], m = before.parseUci(uci);
+    var best = bestMove === uci, legal = before.legalMoves();
+    if (isBookMove(index, uci)) return ['Book', '▤', 'book'];
+    if (best && legal.length === 1) return ['Great', '!', 'great'];
     if (best && loss <= 2) return ['Best', '★', 'best'];
     if (best && loss <= 12) return ['Great', '!', 'great'];
     if (loss <= 20) return ['Excellent', '✓', 'excellent'];
     if (loss <= 40) return ['Good', '✓', 'good'];
-    if (loss <= 80) return ['Inaccuracy', '?!', 'inaccuracy'];
-    if (loss <= 150) return ['Mistake', '?', 'mistake'];
+    if (loss <= 100) return ['Inaccuracy', '?!', 'inaccuracy'];
+    if (loss <= 200) return ['Mistake', '?', 'mistake'];
     return ['Blunder', '??', 'blunder'];
   }
+  function startQuickMoveReview() {
+    if (!engineReady || !eng || review.active || game.index < 1) return;
+    var idx = game.index - 1, key = game.uciMoves(game.index).join(' ');
+    if (moveGrades[idx] && moveGrades[idx].key === key) return;
+    if (quickReview) return;
+    quickReview = { index: idx, key: key, beforeWhite: null, afterWhite: null, best: null, pv: [], resumeAnalyze: analyzing };
+    if (analyzing) analyzing = false;
+    var before = game.positionAt(idx);
+    eng.search({ type: 'quick-before', quickIndex: idx, startFen: game.startFen, moves: game.uciMoves(idx),
+      pos: before, go: 'depth ' + Math.min(16, clamp(Number(S.reviewDepth) || 16, 12, 30)),
+      options: { MultiPV: 1, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false });
+    renderBoard();
+  }
+
+  function finishQuickMoveReview() {
+    if (!quickReview || quickReview.beforeWhite === null || quickReview.afterWhite === null) return;
+    var q = quickReview, before = game.positionAt(q.index), after = game.positionAt(q.index + 1);
+    var uci = game.uciMoves(q.index + 1)[q.index];
+    var result = classifyMove(before, after, uci, q.best, q.pv,
+      q.beforeWhite, q.afterWhite, q.index);
+    moveGrades[q.index] = { key: q.key, label: result[0], symbol: result[1], cls: result[2] };
+    quickReview = null;
+    renderBoard();
+    if (q.resumeAnalyze) { analyzing = true; scheduleEngine(); }
+    refreshUi();
+  }
+
   function finishReview() {
     review.active = false; review.done = true; review.rows = [];
     for (var i = 0; i < review.moves.length; i++) {
@@ -474,7 +542,17 @@
     if (job.cancelled) return;
     if (job.type === 'review') {
       if (info.score && !info.score.bound) review.scores[job.reviewIndex] = reviewScore(info.score, job.pos.turn);
+      if (info.pv && info.pv.length) review.pv = review.pv || [], review.pv[job.reviewIndex] = info.pv.slice();
       if (info.depth !== undefined) { review.depthNow = info.depth; renderReview(); }
+      return;
+    }
+    if (job.type === 'quick-before' && quickReview && job.quickIndex === quickReview.index) {
+      if (info.score && !info.score.bound) quickReview.beforeWhite = reviewScore(info.score, job.pos.turn);
+      if (info.pv && info.pv.length) quickReview.pv = info.pv.slice();
+      return;
+    }
+    if (job.type === 'quick-after' && quickReview && job.quickIndex === quickReview.index) {
+      if (info.score && !info.score.bound) quickReview.afterWhite = reviewScore(info.score, job.pos.turn);
       return;
     }
     if (job.type !== 'analyze') return;
@@ -619,6 +697,19 @@
       renderReview();
       return;
     }
+    if (job.type === 'quick-before') {
+      if (!quickReview || job.quickIndex !== quickReview.index) return;
+      quickReview.best = mv;
+      var afterPos = game.positionAt(quickReview.index + 1);
+      eng.search({ type: 'quick-after', quickIndex: quickReview.index, startFen: game.startFen,
+        moves: game.uciMoves(quickReview.index + 1), pos: afterPos, go: 'depth ' + Math.min(16, clamp(Number(S.reviewDepth) || 16, 12, 30)),
+        options: { MultiPV: 1, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false });
+      return;
+    }
+    if (job.type === 'quick-after') {
+      if (quickReview && job.quickIndex === quickReview.index) finishQuickMoveReview();
+      return;
+    }
     if (job.type === 'play') {
       var stale = job.moves.length !== game.index || game.index !== game.moves.length;
       if (!stale && mv && mv !== '(none)') {
@@ -641,6 +732,7 @@
     an = freshAn();
     renderBoard(); renderMoves(); renderStatus(); renderLines(); renderArrows();
     scheduleEngine();
+    if (game.index > 0 && game.index === game.moves.length) startQuickMoveReview();
   }
 
   /* ----------------------------------------------------------- navigasi */
@@ -1007,6 +1099,7 @@
         applyEngineOptions();
         refreshUi(); renderEngineSettings();
         scheduleEngine();
+        if (game.index > 0 && game.index === game.moves.length) startQuickMoveReview();
       }
     });
   }
