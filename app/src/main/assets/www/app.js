@@ -48,8 +48,8 @@
   try { cores = A ? Number(A.cores()) || 4 : (navigator.hardwareConcurrency || 4); } catch (e) { /* default */ }
 
   var DEF = {
-    multipv: 3, threads: Math.max(1, Math.floor(cores / 2)), hash: 64,
-    limitMode: 'inf', limitDepth: 24, limitTime: 10, reviewDepth: 14,
+    multipv: 1, threads: Math.max(1, cores), hash: 256,
+    limitMode: 'inf', limitDepth: 99, limitTime: 3600, reviewDepth: 30,
     play: { on: false, color: 'w', limitStrength: true, elo: 1500, skill: 10, mode: 'time', time: 1000, depth: 10 },
     opts: {}, flip: false, arrows: true, coords: true, pieces: 'glyph'
   };
