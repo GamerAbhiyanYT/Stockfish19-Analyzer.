@@ -51,7 +51,7 @@
     multipv: 1, threads: Math.max(1, cores), hash: 256,
     limitMode: 'inf', limitDepth: 99, limitTime: 3600, reviewDepth: 30,
     play: { on: false, color: 'w', limitStrength: true, elo: 1500, skill: 10, mode: 'time', time: 1000, depth: 10 },
-    opts: {}, flip: false, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', hideBrilliant: false, hideGreat: false, hideBook: false
+    opts: {}, flip: false, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', moveClassification: true, hideBrilliant: false, hideGreat: false, hideBook: false
   };
   var S = (function () {
     var saved = store.get('settings', {}) || {}, s = JSON.parse(JSON.stringify(DEF)), k;
@@ -183,8 +183,8 @@
       if (oldBadge) el.removeChild(oldBadge);
       if (p) el.appendChild(pieceNode(p));
     }
-    if (review && review.done && game.index > 0) {
-      var grade = review.rows[game.index - 1];
+    if (game.index > 0 && S.moveClassification) {
+      var grade = review && review.done ? review.rows[game.index - 1] : null;
       var quickGrade = moveGrades[game.index - 1];
       if (quickGrade && quickGrade.key !== game.uciMoves(game.index).join(' ')) quickGrade = null;
       grade = quickGrade || grade;
@@ -305,7 +305,14 @@
     var path = document.createElementNS(SVGNS, 'path');
     var startX = a.x + (dx === 0 ? 0 : Math.sign(dx) * 0.16), startY = a.y + (dy === 0 ? 0 : Math.sign(dy) * 0.16);
     var endX = b.x - (dx === 0 ? 0 : Math.sign(dx) * 0.25), endY = b.y - (dy === 0 ? 0 : Math.sign(dy) * 0.25);
-    var d = knight ? ('M '+startX+' '+startY+' L '+endX+' '+startY+' L '+endX+' '+endY) : ('M '+startX+' '+startY+' L '+endX+' '+endY);
+    var d;
+    if (knight && Math.abs(dy) > Math.abs(dx)) {
+      // Kuda bergerak 2 petak vertikal dahulu, lalu belok 1 petak horizontal.
+      d = 'M '+startX+' '+startY+' L '+startX+' '+endY+' L '+endX+' '+endY;
+    } else if (knight) {
+      // Kuda bergerak 2 petak horizontal dahulu, lalu belok 1 petak vertikal.
+      d = 'M '+startX+' '+startY+' L '+endX+' '+startY+' L '+endX+' '+endY;
+    } else d = 'M '+startX+' '+startY+' L '+endX+' '+endY;
     path.setAttribute('d', d); path.setAttribute('fill','none'); path.setAttribute('stroke',ARROW_COLORS[0]);
     // Lebar relatif terhadap petak: tetap terlihat jelas tetapi tidak menutupi bidak.
     path.setAttribute('stroke-width','0.045'); path.setAttribute('stroke-linecap','round'); path.setAttribute('stroke-linejoin','round');
@@ -359,12 +366,13 @@
 
   // Analisis per langkah: evaluasi posisi sebelum dan sesudah setiap ply.
   var review = { active: false, done: false, index: 0, scores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
-  var moveGrades = Object.create(null), quickReview = null;
+  var moveGrades = Object.create(null), quickReview = null, quickReviewSeq = 0;
   function reviewScore(sc, turn) {
     if (!sc) return null;
     // UCI score selalu dikonversi ke sudut pandang Putih agar posisi sebelum/sesudah
     // dapat dibandingkan tanpa membalik tanda secara keliru.
-    return sc.type === 'mate' ? (sc.value > 0 ? 30000 : -30000) : sc.value;
+    var sign = turn === 0 ? 1 : -1;
+    return sc.type === 'mate' ? (sc.value > 0 ? 30000 : -30000) * sign : sc.value * sign;
   }
   function reviewJob(index) {
     var pos = game.positionAt(index);
@@ -388,7 +396,7 @@
       return prefix.length <= line.length && prefix.every(function (m, i) { return line[i] === m; });
     });
   }
-  function classifyMove(before, after, uci, bestMove, bestPv, beforeWhite, afterWhite, index) {
+  function classifyMove(before, after, uci, bestMove, bestPv, beforeWhite, afterWhite, secondWhite, index) {
     var mover = before.turn, m = before.parseUci(uci), best = bestMove === uci;
     if (isBookMove(index, uci)) return ['Book', '▤', 'book'];
     var moverBefore = mover === 0 ? beforeWhite : -beforeWhite;
@@ -403,7 +411,12 @@
       var movingPiece = after.board[m.to], pieceType = C.typeOf(movingPiece);
       sacrifice = !!(reply && reply.to === m.to && (reply.flags & C.F_CAP) && pieceType > C.P);
     }
-    if (best && sacrifice && loss <= 30) return ['Brilliant', '!!', 'brilliant'];
+    var secondMover = secondWhite === null || secondWhite === undefined ? null : (mover === 0 ? secondWhite : -secondWhite);
+    var bestIsClearlySuperior = secondMover !== null && moverBefore - secondMover >= 50;
+    // Brilliant sangat konservatif: best engine move, pengorbanan nyata yang ditangkap
+    // dalam PV, kompensasi tetap ada, dan kandidat kedua jelas lebih buruk.
+    if (best && sacrifice && bestIsClearlySuperior && moverAfter >= moverBefore - 30 && loss <= 30)
+      return ['Brilliant', '!!', 'brilliant'];
     if (best && loss <= 2) return ['Best', '★', 'best'];
     if (loss <= 15) return ['Excellent', '✓', 'excellent'];
     if (loss <= 35) return ['Good', '✓', 'good'];
@@ -437,29 +450,36 @@
     return ['Blunder', '??', 'blunder'];
   }
   function startQuickMoveReview() {
-    if (!engineReady || !eng || review.active || game.index < 1) return;
+    if (!S.moveClassification || !engineReady || !eng || review.active || game.index < 1) return;
     var idx = game.index - 1, key = game.uciMoves(game.index).join(' ');
     if (moveGrades[idx] && moveGrades[idx].key === key) return;
     if (quickReview) return;
-    quickReview = { index: idx, key: key, beforeWhite: null, afterWhite: null, best: null, pv: [], resumeAnalyze: analyzing };
+    quickReview = { token: ++quickReviewSeq, index: idx, key: key, beforeWhite: null, secondWhite: null, afterWhite: null, best: null, pv: [], resumeAnalyze: analyzing };
     if (analyzing) analyzing = false;
     var before = game.positionAt(idx);
-    eng.search({ type: 'quick-before', quickIndex: idx, startFen: game.startFen, moves: game.uciMoves(idx),
-      pos: before, go: 'depth ' + Math.min(16, clamp(Number(S.reviewDepth) || 16, 12, 30)),
-      options: { MultiPV: 1, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false });
+    eng.search({ type: 'quick-before', quickIndex: idx, quickToken: quickReview.token, startFen: game.startFen, moves: game.uciMoves(idx),
+      pos: before, go: 'depth ' + Math.min(22, Math.max(18, Number(S.reviewDepth) || 22)),
+      options: { MultiPV: 2, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false });
     renderBoard();
   }
 
   function finishQuickMoveReview() {
-    if (!quickReview || quickReview.beforeWhite === null || quickReview.afterWhite === null) return;
+    if (!quickReview) return;
+    if (quickReview.beforeWhite === null || quickReview.afterWhite === null) {
+      var failed = quickReview; quickReview = null;
+      if (failed.resumeAnalyze) analyzing = true;
+      scheduleEngine(); refreshUi();
+      return;
+    }
     var q = quickReview, before = game.positionAt(q.index), after = game.positionAt(q.index + 1);
     var uci = game.uciMoves(q.index + 1)[q.index];
     var result = classifyMove(before, after, uci, q.best, q.pv,
-      q.beforeWhite, q.afterWhite, q.index);
+      q.beforeWhite, q.afterWhite, q.secondWhite, q.index);
     moveGrades[q.index] = { key: q.key, label: result[0], symbol: result[1], cls: result[2] };
     quickReview = null;
     renderBoard();
-    if (q.resumeAnalyze) { analyzing = true; scheduleEngine(); }
+    if (q.resumeAnalyze) analyzing = true;
+    scheduleEngine();
     refreshUi();
   }
 
@@ -558,12 +578,16 @@
       if (info.depth !== undefined) { review.depthNow = info.depth; renderReview(); }
       return;
     }
-    if (job.type === 'quick-before' && quickReview && job.quickIndex === quickReview.index) {
-      if (info.score && !info.score.bound) quickReview.beforeWhite = reviewScore(info.score, job.pos.turn);
-      if (info.pv && info.pv.length) quickReview.pv = info.pv.slice();
+    if (job.type === 'quick-before' && quickReview && job.quickToken === quickReview.token && job.quickIndex === quickReview.index) {
+      if (info.score && !info.score.bound) {
+        var qscore = reviewScore(info.score, job.pos.turn);
+        if ((info.multipv || 1) === 1) quickReview.beforeWhite = qscore;
+        else if ((info.multipv || 1) === 2) quickReview.secondWhite = qscore;
+      }
+      if ((info.multipv || 1) === 1 && info.pv && info.pv.length) quickReview.pv = info.pv.slice();
       return;
     }
-    if (job.type === 'quick-after' && quickReview && job.quickIndex === quickReview.index) {
+    if (job.type === 'quick-after' && quickReview && job.quickToken === quickReview.token && job.quickIndex === quickReview.index) {
       if (info.score && !info.score.bound) quickReview.afterWhite = reviewScore(info.score, job.pos.turn);
       return;
     }
@@ -710,16 +734,16 @@
       return;
     }
     if (job.type === 'quick-before') {
-      if (!quickReview || job.quickIndex !== quickReview.index) return;
+      if (!quickReview || job.quickToken !== quickReview.token || job.quickIndex !== quickReview.index) return;
       quickReview.best = mv;
       var afterPos = game.positionAt(quickReview.index + 1);
-      eng.search({ type: 'quick-after', quickIndex: quickReview.index, startFen: game.startFen,
+      eng.search({ type: 'quick-after', quickIndex: quickReview.index, quickToken: quickReview.token, startFen: game.startFen,
         moves: game.uciMoves(quickReview.index + 1), pos: afterPos, go: 'depth ' + Math.min(16, clamp(Number(S.reviewDepth) || 16, 12, 30)),
         options: { MultiPV: 1, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false });
       return;
     }
     if (job.type === 'quick-after') {
-      if (quickReview && job.quickIndex === quickReview.index) finishQuickMoveReview();
+      if (quickReview && job.quickToken === quickReview.token && job.quickIndex === quickReview.index) finishQuickMoveReview();
       return;
     }
     if (job.type === 'play') {
@@ -735,7 +759,7 @@
   }
 
   function afterChange() {
-    if (quickReview && quickReview.key !== game.uciMoves(game.index).join(' ')) quickReview = null;
+    if (quickReview && quickReview.key !== game.uciMoves(game.index).join(' ')) { quickReview = null; quickReviewSeq++; }
     if (review.active) { review.active = false; if (eng) eng.stop(); }
     if (review.done && (review.fen !== game.startFen || review.moves.join(' ') !== game.uciMoves(game.moves.length).join(' '))) {
       review = { active: false, done: false, index: 0, scores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
@@ -1000,6 +1024,12 @@
     root.appendChild(sN);
 
     var sV = section('Tampilan');
+    sV.appendChild(field('Move Classification', 'Otomatis menilai setiap langkah · depth 18–22, MultiPV 2', mkSwitch(S.moveClassification !== false, function (v) {
+      S.moveClassification = v; saveSettings();
+      if (!v) { quickReview = null; quickReviewSeq++; if (eng) eng.stop(); if (analyzing) scheduleEngine(); }
+      else if (game.index > 0 && game.index === game.moves.length) startQuickMoveReview();
+      renderBoard();
+    })));
     sV.appendChild(field('Panah langkah', null, mkSwitch(S.arrows, function (v) { S.arrows = v; saveSettings(); renderArrows(); })));
     sV.appendChild(field('Mode panah', 'Top Lanjutan = langkah terbaik · Top Alternatif = kandidat kedua', mkSelect([['continuation','Top Lanjutan'],['alternative','Top Alternatif']], S.arrowMode, function(v){S.arrowMode=v;settingChanged(true);})));
     sV.appendChild(field('Sembunyikan Brilliant', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideBrilliant, function(v){S.hideBrilliant=v;saveSettings();renderBoard();renderReview();})));
