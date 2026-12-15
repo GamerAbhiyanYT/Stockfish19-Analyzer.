@@ -295,29 +295,37 @@
 
   function renderArrows() {
     while (arrowsEl.firstChild) arrowsEl.removeChild(arrowsEl.firstChild);
-    if (!S.arrows || !an.job || an.job.cancelled || game.status()) return;
-    var lineIndex = S.arrowMode === 'alternative' ? 2 : 1;
-    var ln = an.lines[lineIndex] || (lineIndex === 2 ? null : an.lines[1]);
-    if (!ln || !ln.pv || !ln.pv.length) return;
-    var u = ln.pv[0], from = C.sqFrom(u.substr(0, 2)), to = C.sqFrom(u.substr(2, 2));
+    if (!S.arrows || game.status()) return;
+    var from = -1, to = -1;
+    // Saat menelusuri permainan, tunjukkan langkah yang sedang dipilih.
+    // Pada posisi awal, tunjukkan rekomendasi engine (Top Lanjutan/Alternatif).
+    if (game.index > 0) {
+      var played = game.moves[game.index - 1]; from = played.from; to = played.to;
+    } else {
+      if (!an.job || an.job.cancelled) return;
+      var lineIndex = S.arrowMode === 'alternative' ? 2 : 1;
+      var ln = an.lines[lineIndex] || (lineIndex === 2 ? null : an.lines[1]);
+      if (!ln || !ln.pv || !ln.pv.length) return;
+      var u = ln.pv[0]; from = C.sqFrom(u.substr(0, 2)); to = C.sqFrom(u.substr(2, 2));
+    }
+    if (from < 0 || to < 0) return;
     var a = center(from), b = center(to), dx = b.x - a.x, dy = b.y - a.y;
-    var knight = Math.abs(dx) * Math.abs(dy) === 2;
+    var knight = Math.abs(dx) * Math.abs(dy) === 2, d;
+    // Garis tepat dari pusat petak asal ke pusat petak tujuan.
+    // Untuk kuda, sumbu panjang ditempuh dahulu sebelum belok satu petak.
+    if (knight && Math.abs(dy) > Math.abs(dx)) d = 'M '+a.x+' '+a.y+' L '+a.x+' '+b.y+' L '+b.x+' '+b.y;
+    else if (knight) d = 'M '+a.x+' '+a.y+' L '+b.x+' '+a.y+' L '+b.x+' '+b.y;
+    else d = 'M '+a.x+' '+a.y+' L '+b.x+' '+b.y;
     var path = document.createElementNS(SVGNS, 'path');
-    var startX = a.x + (dx === 0 ? 0 : Math.sign(dx) * 0.16), startY = a.y + (dy === 0 ? 0 : Math.sign(dy) * 0.16);
-    var endX = b.x - (dx === 0 ? 0 : Math.sign(dx) * 0.25), endY = b.y - (dy === 0 ? 0 : Math.sign(dy) * 0.25);
-    var d;
-    if (knight && Math.abs(dy) > Math.abs(dx)) {
-      // Kuda bergerak 2 petak vertikal dahulu, lalu belok 1 petak horizontal.
-      d = 'M '+startX+' '+startY+' L '+startX+' '+endY+' L '+endX+' '+endY;
-    } else if (knight) {
-      // Kuda bergerak 2 petak horizontal dahulu, lalu belok 1 petak vertikal.
-      d = 'M '+startX+' '+startY+' L '+endX+' '+startY+' L '+endX+' '+endY;
-    } else d = 'M '+startX+' '+startY+' L '+endX+' '+endY;
     path.setAttribute('d', d); path.setAttribute('fill','none'); path.setAttribute('stroke',ARROW_COLORS[0]);
-    // Lebar relatif terhadap petak: tetap terlihat jelas tetapi tidak menutupi bidak.
-    path.setAttribute('stroke-width','0.045'); path.setAttribute('stroke-linecap','round'); path.setAttribute('stroke-linejoin','round');
-    var marker = document.createElementNS(SVGNS,'marker'); marker.setAttribute('id','arrowHead'); marker.setAttribute('markerWidth','0.24'); marker.setAttribute('markerHeight','0.24'); marker.setAttribute('refX','0.21'); marker.setAttribute('refY','0.12'); marker.setAttribute('orient','auto'); marker.setAttribute('markerUnits','userSpaceOnUse');
-    var tri=document.createElementNS(SVGNS,'path'); tri.setAttribute('d','M0,0 L0.24,0.12 L0,0.24 Z'); tri.setAttribute('fill',ARROW_COLORS[0]); marker.appendChild(tri);
+    path.setAttribute('stroke-opacity','0.38'); path.setAttribute('stroke-width','0.13');
+    path.setAttribute('stroke-linecap','round'); path.setAttribute('stroke-linejoin','round');
+    var marker = document.createElementNS(SVGNS,'marker'); marker.setAttribute('id','arrowHead');
+    marker.setAttribute('markerWidth','0.42'); marker.setAttribute('markerHeight','0.42');
+    marker.setAttribute('refX','0.36'); marker.setAttribute('refY','0.21');
+    marker.setAttribute('orient','auto'); marker.setAttribute('markerUnits','userSpaceOnUse');
+    var tri=document.createElementNS(SVGNS,'path'); tri.setAttribute('d','M0,0 L0.42,0.21 L0,0.42 Z');
+    tri.setAttribute('fill',ARROW_COLORS[0]); tri.setAttribute('fill-opacity','0.38'); marker.appendChild(tri);
     var defs=document.createElementNS(SVGNS,'defs'); defs.appendChild(marker); arrowsEl.appendChild(defs);
     path.setAttribute('marker-end','url(#arrowHead)'); arrowsEl.appendChild(path);
   }
@@ -366,7 +374,7 @@
 
   // Analisis per langkah: evaluasi posisi sebelum dan sesudah setiap ply.
   var review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
-  var moveGrades = Object.create(null), quickReview = null, quickReviewSeq = 0;
+  var moveGrades = Object.create(null), quickReview = null, quickReviewSeq = 0, pendingLiveGrade = null;
   function reviewScore(sc, turn) {
     if (!sc) return null;
     // UCI score selalu dikonversi ke sudut pandang Putih agar posisi sebelum/sesudah
@@ -403,7 +411,7 @@
     var moverAfter = mover === 0 ? afterWhite : -afterWhite;
     var loss = Math.max(0, moverBefore - moverAfter);
     var legal = before.legalMoves();
-    if (best && legal.length === 1) return ['Great', '!', 'great'];
+    if (legal.length === 1) return ['Forced', '↗', 'forced'];
     if (best && moverBefore < -200 && moverAfter > moverBefore + 150) return ['Great', '!', 'great'];
     var sacrifice = false;
     if (best && m && bestPv && bestPv.length > 1 && !(m.flags & C.F_CAP)) {
@@ -417,9 +425,9 @@
     // dalam PV, kompensasi tetap ada, dan kandidat kedua jelas lebih buruk.
     if (best && sacrifice && bestIsClearlySuperior && moverAfter >= moverBefore - 30 && loss <= 30)
       return ['Brilliant', '!!', 'brilliant'];
-    if (best && loss <= 2) return ['Best', '★', 'best'];
-    if (loss <= 15) return ['Excellent', '✓', 'excellent'];
-    if (loss <= 35) return ['Good', '✓', 'good'];
+    if (best && loss <= 8) return ['Best', '★', 'best'];
+    if (best && loss <= 25) return ['Excellent', '✓', 'excellent'];
+    if (loss <= 45) return ['Good', '✓', 'good'];
     if (loss <= 100) return ['Inaccuracy', '?!', 'inaccuracy'];
     if (moverBefore > 300 && moverAfter > 0 && loss > 100) return ['Miss', '×', 'miss'];
     if (loss <= 200) return ['Mistake', '?', 'mistake'];
@@ -444,9 +452,9 @@
     var clearlyBest = secondMover !== null && moverBefore - secondMover >= 50;
     if (best && sacrifice && clearlyBest && moverAfter >= moverBefore - 30 && loss <= 30)
       return ['Brilliant', '!!', 'brilliant'];
-    if (best && loss <= 2) return ['Best', '★', 'best'];
-    if (loss <= 15) return ['Excellent', '✓', 'excellent'];
-    if (loss <= 35) return ['Good', '✓', 'good'];
+    if (best && loss <= 8) return ['Best', '★', 'best'];
+    if (best && loss <= 25) return ['Excellent', '✓', 'excellent'];
+    if (loss <= 45) return ['Good', '✓', 'good'];
     if (loss <= 100) return ['Inaccuracy', '?!', 'inaccuracy'];
     if (moverBefore > 300 && moverAfter > 0 && loss > 100) return ['Miss', '×', 'miss'];
     if (loss <= 200) return ['Mistake', '?', 'mistake'];
@@ -611,6 +619,16 @@
         an.depth = info.depth; an.seldepth = info.seldepth || an.seldepth;
         an.nps = info.nps || an.nps; an.nodes = info.nodes || an.nodes; an.time = info.time || an.time; an.hashfull = info.hashfull || 0;
       }
+      if (S.moveClassification && pendingLiveGrade && info.depth >= 18 && mpv === 1) {
+        var liveKey = game.startFen + '|' + game.uciMoves(game.index).join(' ');
+        if (pendingLiveGrade.key === liveKey && pendingLiveGrade.beforeWhite !== null) {
+          var liveBefore = game.positionAt(game.index - 1), liveAfter = game.pos;
+          var liveResult = classifyMove(liveBefore, liveAfter, pendingLiveGrade.uci, pendingLiveGrade.best,
+            pendingLiveGrade.pv, pendingLiveGrade.beforeWhite, reviewScore(info.score, job.pos.turn), pendingLiveGrade.secondWhite, game.index - 1);
+          moveGrades[game.index - 1] = { key: liveKey, label: liveResult[0], symbol: liveResult[1], cls: liveResult[2] };
+          pendingLiveGrade = null; renderBoard();
+        }
+      }
       scheduleLines();
     }
   }
@@ -694,7 +712,7 @@
   function makeAnalyzeJob() {
     var j = jobBase('analyze');
     j.go = goString(S.limitMode, S.limitDepth, S.limitTime);
-    j.options = { MultiPV: Math.max(S.multipv, S.arrowMode === 'alternative' ? 2 : 1), UCI_LimitStrength: 'false', 'Skill Level': 20 };
+    j.options = { MultiPV: Math.max(S.multipv, S.moveClassification ? 2 : 1, S.arrowMode === 'alternative' ? 2 : 1), UCI_LimitStrength: 'false', 'Skill Level': 20 };
     return j;
   }
 
@@ -766,6 +784,14 @@
   }
 
   function afterChange() {
+    var wasAnalyzing = analyzing;
+    var previousMoves = game.index > 0 ? game.uciMoves(game.index - 1) : [];
+    if (wasAnalyzing && S.moveClassification && an.job && an.job.type === 'analyze' &&
+        an.job.startFen === game.startFen && an.job.moves.join(' ') === previousMoves.join(' ') && an.lines[1] && an.lines[1].pv && an.lines[1].pv.length) {
+      pendingLiveGrade = { key: game.startFen + '|' + game.uciMoves(game.index).join(' '), uci: game.uciMoves(game.index)[game.index - 1],
+        beforeWhite: an.lines[1].score.white, secondWhite: an.lines[2] ? an.lines[2].score.white : null,
+        best: an.lines[1].pv[0], pv: an.lines[1].pv.slice() };
+    } else pendingLiveGrade = null;
     if (quickReview && quickReview.key !== (game.startFen + '|' + game.uciMoves(game.index).join(' '))) { quickReview = null; quickReviewSeq++; }
     if (review.active) { review.active = false; if (eng) eng.stop(); }
     if (review.done && (review.fen !== game.startFen || review.moves.join(' ') !== game.uciMoves(game.moves.length).join(' '))) {
@@ -776,7 +802,9 @@
     an = freshAn();
     renderBoard(); renderMoves(); renderStatus(); renderLines(); renderArrows();
     scheduleEngine();
-    if (game.index > 0 && game.index === game.moves.length) startQuickMoveReview();
+    // Saat analisis utama aktif, klasifikasi dihitung dari hasil pencarian posisi
+    // sebelum dan sesudah langkah; jangan mengganti job utama dengan quick-review.
+    if (!wasAnalyzing && game.index > 0 && game.index === game.moves.length) startQuickMoveReview();
   }
 
   /* ----------------------------------------------------------- navigasi */
