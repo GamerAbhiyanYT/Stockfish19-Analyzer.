@@ -402,6 +402,7 @@
   // Analisis per langkah: evaluasi posisi sebelum dan sesudah setiap ply.
   var review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
   var moveGrades = Object.create(null), quickReview = null, quickReviewSeq = 0, pendingLiveGrade = null;
+  var reviewPlayers = { white:'Putih', black:'Hitam' };
   function reviewScore(sc, turn) {
     if (!sc) return null;
     // UCI score selalu dikonversi ke sudut pandang Putih agar posisi sebelum/sesudah
@@ -465,11 +466,19 @@
   function leavesPiece(before, uci) {
     var p = before.clone(), m = p.parseUci(uci);
     if (!m) return false;
-    var got = MAT_VAL[C.typeOf(p.board[m.to])] || 0, us = before.turn;
+    var us = before.turn, enemyBefore = before.clone(), threatenedBefore = {};
+    // Jangan anggap Brilliant bila perwira tersebut memang sudah bisa dimakan sebelumnya.
+    enemyBefore.turn = 1 - us; enemyBefore.ep = -1;
+    enemyBefore.legalMoves().forEach(function (reply) {
+      var victim = enemyBefore.board[reply.to];
+      if (victim && C.colorOf(victim) === us && C.typeOf(victim) !== C.P && C.typeOf(victim) !== C.K)
+        threatenedBefore[reply.to] = true;
+    });
     p.make(m);
-    // Periksa SEMUA perwira sendiri, bukan hanya yang baru melangkah.
+    // Hanya perwira yang baru menjadi sasaran taktis setelah langkah ini.
     return p.board.some(function (x, sq) {
-      return !!x && C.colorOf(x) === us && C.typeOf(x) !== C.P && C.typeOf(x) !== C.K && exchange(p, sq) - got >= 2;
+      return !!x && C.colorOf(x) === us && C.typeOf(x) !== C.P && C.typeOf(x) !== C.K &&
+        !threatenedBefore[sq] && exchange(p, sq) >= 2;
     });
   }
   // Tricky: ancaman baru (skakmat 1 langkah atau garpu) dari buah yang tidak bisa direbut.
@@ -607,7 +616,7 @@
       });
     } else report.appendChild(h('div','muted small','Grafik evaluasi belum memiliki data yang cukup.'));
     report.appendChild(chart);
-    var stats = [{name:'Putih',color:0},{name:'Hitam',color:1}];
+    var stats = [{name:reviewPlayers.white,color:0},{name:reviewPlayers.black,color:1}];
     stats.forEach(function(side){
       var rows=review.rows.filter(function(r){return (r.index%2===0?0:1)===side.color;});
       var acc=rows.filter(function(r){return Number.isFinite(r.lossWp);}).map(function(r){return 100*Math.exp(-0.065*r.lossWp);});
@@ -994,7 +1003,7 @@
     var text = String(raw || ''), headers = {}, hm, re = /^\s*\[([A-Za-z0-9_]+)\s+"([^"]*)"\]\s*$/gm;
     while ((hm = re.exec(text))) headers[hm[1]] = hm[2];
     var fen = headers.SetUp === '1' && headers.FEN ? headers.FEN : C.START_FEN;
-    var g = new C.Game(fen);
+    var g = new C.Game(fen); g.headers = headers;
     text = text.replace(/^\s*\[[^\]]*\]\s*$/gm, '');
     text = text.replace(/\{[^}]*\}/g, ' ').replace(/;[^\r\n]*/g, ' ');
     // Buang variasi berkurung, termasuk variasi bersarang.
@@ -1050,7 +1059,10 @@
     try {
       if (type === 'fen') { if (newGame(raw)) toast('FEN berhasil dimuat'); }
       else {
-        var imported = importPgnText(raw); game = imported; game.goto(game.moves.length);
+        var imported = importPgnText(raw); game = imported;
+        reviewPlayers = { white: imported.headers && imported.headers.White || 'Putih',
+          black: imported.headers && imported.headers.Black || 'Hitam' };
+        game.goto(game.moves.length);
         analyzing = false; review = { active:false, done:false, index:0, scores:[], best:[], rows:[], moves:[], fen:'', depth:14 };
         if (eng) { eng.stop(); eng.newGame(); } afterChange();
         toast('PGN berhasil dimuat · ' + game.moves.length + ' langkah');
