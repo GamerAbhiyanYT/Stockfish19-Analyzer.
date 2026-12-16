@@ -618,7 +618,7 @@
     report.appendChild(chart);
     var stats = [{name:reviewPlayers.white,color:0},{name:reviewPlayers.black,color:1}];
     stats.forEach(function(side){
-      var rows=review.rows.filter(function(r){return (r.index%2===0?0:1)===side.color;});
+      var rows=review.rows.filter(function(r){return game.positionAt(r.index).turn===side.color;});
       var acc=rows.filter(function(r){return Number.isFinite(r.lossWp);}).map(function(r){return 100*Math.exp(-0.065*r.lossWp);});
       var avg=acc.length?acc.reduce(function(a,b){return a+b;},0)/acc.length:null;
       var card=h('div','report-player');
@@ -639,7 +639,7 @@
       var line=h('div','report-count-row');
       line.appendChild(h('span','report-count-label',pair[0]));
       [0,1].forEach(function(side){
-        var count=review.rows.filter(function(r){return r.label===pair[1] && (r.index%2===0?0:1)===side;}).length;
+        var count=review.rows.filter(function(r){return r.label===pair[1] && game.positionAt(r.index).turn===side;}).length;
         line.appendChild(h('strong','report-count-value '+pair[1].toLowerCase(),String(count)));
       });
       grid.appendChild(line);
