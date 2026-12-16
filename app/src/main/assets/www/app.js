@@ -171,7 +171,11 @@
     for (var sq = 0; sq < 64; sq++) {
       var el = sqEls[sq], p = pos.board[sq];
       var cls = 'sq ' + (((sq & 7) + (sq >> 3)) % 2 === 0 ? 'd' : 'l');
-      if (last && (last.from === sq || last.to === sq)) cls += ' last';
+      if (last && (last.from === sq || last.to === sq)) {
+        cls += ' last';
+        var lg = S.moveClassification ? gradeFor(game.index - 1) : null;
+        if (lg && !gradeHidden(lg)) cls += ' g-' + lg.cls;
+      }
       if (sq === selected) cls += ' sel';
       if (sq === chk) cls += ' chk';
       if (dests[sq] === 1) cls += ' dest'; else if (dests[sq] === 2) cls += ' destcap';
@@ -187,7 +191,11 @@
       var grade = gradeFor(game.index - 1);
       if (grade && !gradeHidden(grade)) {
         var badge = feedbackNode(grade.cls);
-        if (badge) { badge.classList.add('board-feedback'); sqEls[game.moves[game.index - 1].to].appendChild(badge); }
+        if (badge) { badge.classList.add('board-feedback');
+          var to = game.moves[game.index - 1].to, file = to & 7, rank = to >> 3;
+          if (file === (S.flip ? 0 : 7)) badge.classList.add('edge-r');
+          if (rank === (S.flip ? 0 : 7)) badge.classList.add('edge-t');
+          sqEls[game.moves[game.index - 1].to].appendChild(badge); }
       }
     }
   }
@@ -443,13 +451,31 @@
     p.make(m1);
     return matDiff(p, us) - base <= -2;
   }
+  // Materi terbesar yang bisa direbut pihak yang jalan lewat pertukaran di petak sq.
+  function exchange(pos, sq) {
+    var victim = MAT_VAL[C.typeOf(pos.board[sq])] || 0, best = 0;
+    pos.legalMoves().forEach(function (m) {
+      if (m.to !== sq) return;
+      var p = pos.clone(); p.make(m);
+      best = Math.max(best, victim - exchange(p, sq));
+    });
+    return best;
+  }
+  // Buah (bukan pion) sengaja dibiarkan bisa direbut dengan rugi bersih >= 2 poin.
+  function leavesPiece(before, uci) {
+    var p = before.clone(), m = p.parseUci(uci);
+    if (!m || C.typeOf(p.board[m.from]) === C.P) return false;
+    var got = MAT_VAL[C.typeOf(p.board[m.to])] || 0;
+    p.make(m);
+    return exchange(p, m.to) - got >= 2;
+  }
   function gradeMove(before, uci, bestMove, bestPv, moverBefore, moverAfter, moverSecond, index) {
     var best = bestMove === uci, wB = wpOf(moverBefore), wA = wpOf(moverAfter), loss = Math.max(0, wB - wA);
     if (isBookMove(index, uci) && loss <= 8) return ['Book', '▤', 'book'];
     if (before.legalMoves().length === 1) return ['Forced', '↗', 'forced'];
     var pg = index > 0 ? gradeFor(index - 1) : null;
     var prevBad = !!pg && (pg.cls === 'mistake' || pg.cls === 'blunder');
-    if (best && loss <= 6 && wB < 92 && wA >= 45 && isSacrifice(before, bestPv)) return ['Brilliant', '!!', 'brilliant'];
+    if ((best || loss <= 2) && loss <= 6 && wB < 92 && wA >= 45 && (leavesPiece(before, uci) || (best && isSacrifice(before, bestPv)))) return ['Brilliant', '!!', 'brilliant'];
     if (best && loss <= 6) {
       var wS = moverSecond === null || moverSecond === undefined ? null : wpOf(moverSecond);
       if ((wS !== null && wB - wS >= 12 && wB < 92 && wB > 8) || (moverBefore < -150 && moverAfter > moverBefore + 100))
