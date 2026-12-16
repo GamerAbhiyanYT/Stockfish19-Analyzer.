@@ -196,7 +196,7 @@
   function gradeFor(i) {
     var key = game.startFen + '|' + game.uciMoves(i + 1).join(' '), q = moveGrades[i];
     if (q && q.key === key) return q;
-    if (review && review.done && review.rows && review.rows[i]) return review.rows[i];
+    if (review && review.rows && review.rows[i] && review.moves[i] === game.uciMoves(i + 1)[i]) return review.rows[i];
     return null;
   }
   function gradeHidden(g) {
@@ -404,7 +404,7 @@
   function reviewJob(index) {
     var pos = game.positionAt(index);
     return { type: 'review', reviewIndex: index, startFen: game.startFen,
-      moves: game.uciMoves(index), pos: pos, go: 'depth ' + review.depth,
+      moves: game.uciMoves(index), pos: pos, go: 'depth ' + review.depth + ' movetime 8000',
       options: { MultiPV: 2, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
   }
   var OPENING_BOOK_LINES = [
@@ -521,6 +521,7 @@
     }
     renderReview(); renderBoard(); renderMoves(); renderArrows();
     toast('Analisis ' + review.rows.length + ' langkah selesai');
+    if (review.resume) { analyzing = true; scheduleEngine(); }
   }
   function renderReview() {
     var box = $('#reviewResults');
@@ -555,11 +556,13 @@
   function startReview() {
     if (!engineReady || !game.moves.length) { toast('Mainkan langkah atau impor PGN terlebih dahulu'); return; }
     if (review.active) { review.active = false; eng.stop(); renderReview(); return; }
-    analyzing = false;
-    review = { active: true, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [],
+    var resume = analyzing;
+    analyzing = false; quickReview = null; quickReviewSeq++; pendingLiveGrade = null;
+    review = { resume: resume, active: true, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [],
       moves: game.uciMoves(game.moves.length), fen: game.startFen,
       depth: clamp(Number(S.reviewDepth) || 14, 8, 30) };
     eng.search(reviewJob(0));
+    keepAwake();
     renderReview();
   }
 
@@ -745,14 +748,16 @@
   }
 
   function keepAwake() {
-    var on = !paused && engineReady && (analyzing || S.play.on);
+    var on = !paused && engineReady && (analyzing || S.play.on || !!(review && review.active));
     try { if (A && A.setKeepAwake) A.setKeepAwake(on); } catch (e) { /* abaikan */ }
   }
 
   function scheduleEngine() {
     keepAwake();
     if (!eng || !engineReady) return;
-    if (paused || game.status()) { eng.stop(); refreshUi(); return; }
+    if (paused) { eng.stop(); refreshUi(); return; }
+    if (review.active) { eng.search(reviewJob(review.index)); return; }
+    if (game.status()) { eng.stop(); refreshUi(); return; }
     var engineTurn = S.play.on && game.index === game.moves.length && game.pos.turn === (S.play.color === 'w' ? 1 : 0);
     if (engineTurn) eng.search(makePlayJob());
     else if (analyzing) eng.search(makeAnalyzeJob());
@@ -768,6 +773,14 @@
       if (!review.active) return;
       review.best[job.reviewIndex] = mv;
       review.index = job.reviewIndex + 1;
+      var n = job.reviewIndex - 1;
+      if (n >= 0) {
+        var sg = game.positionAt(n).turn === 0 ? 1 : -1;
+        var loss = Math.max(0, (review.scores[n] - review.scores[n + 1]) * sg) || 0;
+        var c = reviewClass(n, loss, review.best[n]);
+        review.rows[n] = { index: n, uci: review.moves[n], loss: loss, label: c[0], symbol: c[1], cls: c[2], best: review.best[n] };
+        renderBoard(); renderMoves();
+      }
       if (review.index <= review.moves.length) eng.search(reviewJob(review.index));
       else finishReview();
       renderReview();
@@ -831,6 +844,9 @@
 
   $('#bAnalyze').onclick = function () {
     if (!engineReady) return;
+    if (S.moveClassification && !analyzing && !review.active && !review.done && game.moves.length) {
+      startReview(); review.resume = true; return;
+    }
     if (analyzing && an.done) { an = freshAn(); scheduleEngine(); return; }
     analyzing = !analyzing;
     if (!analyzing) { an.job = an.job; }
