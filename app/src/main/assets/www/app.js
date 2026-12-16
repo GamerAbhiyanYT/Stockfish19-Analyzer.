@@ -412,7 +412,7 @@
   function reviewJob(index) {
     var pos = game.positionAt(index);
     return { type: 'review', reviewIndex: index, startFen: game.startFen,
-      moves: game.uciMoves(index), pos: pos, go: 'depth ' + review.depth + ' movetime 8000',
+      moves: game.uciMoves(index), pos: pos, go: 'depth ' + review.depth,
       options: { MultiPV: 2, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
   }
   var OPENING_BOOK_LINES = [
@@ -527,10 +527,23 @@
   }
   function reviewClass(index, loss, bestMove) {
     var before = game.positionAt(index), mover = before.turn, sg = mover === 0 ? 1 : -1;
+    var a = review.scores[index], b = review.scores[index + 1];
+    if (!Number.isFinite(a) || !Number.isFinite(b))
+      return ['Tidak Dinilai', '—', 'unknown'];
     var sw = review.secondScores && review.secondScores[index];
     var second = sw === null || sw === undefined ? null : sw * sg;
     return gradeMove(before, review.moves[index], bestMove, review.pv && review.pv[index],
-      review.scores[index] * sg, review.scores[index + 1] * sg, second, index);
+      a * sg, b * sg, second, index);
+  }
+  function reviewRowFor(index) {
+    var a = review.scores[index], b = review.scores[index + 1];
+    var mover = game.positionAt(index).turn, sg = mover === 0 ? 1 : -1;
+    var valid = Number.isFinite(a) && Number.isFinite(b);
+    var loss = valid ? Math.max(0, (a - b) * sg) : null;
+    var lossWp = valid ? Math.max(0, wpOf(a * sg) - wpOf(b * sg)) : null;
+    var c = reviewClass(index, loss, review.best[index]);
+    return { index:index, uci:review.moves[index], loss:loss, lossWp:lossWp,
+      label:c[0], symbol:c[1], cls:c[2], best:review.best[index] };
   }
   function startQuickMoveReview() {
     if ((!S.moveClassification && S.arrowMode !== 'alternative') || !engineReady || !eng || review.active || game.index < 1) return;
@@ -568,17 +581,62 @@
 
   function finishReview() {
     review.active = false; review.done = true; review.rows = [];
-    for (var i = 0; i < review.moves.length; i++) {
-      var a = review.scores[i], b = review.scores[i + 1];
-      var mover = game.positionAt(i).turn;
-      var loss = a === undefined || b === undefined ? 0 : (mover === 0 ? a - b : b - a);
-      loss = Math.max(0, loss);
-      var c = reviewClass(i, loss, review.best[i]);
-      review.rows.push({ index: i, uci: review.moves[i], loss: loss, label: c[0], symbol: c[1], cls: c[2], best: review.best[i] });
-    }
+    for (var i = 0; i < review.moves.length; i++) review.rows.push(reviewRowFor(i));
     renderReview(); renderBoard(); renderMoves(); renderArrows();
     toast('Analisis ' + review.rows.length + ' langkah selesai');
     if (review.resume) { analyzing = true; scheduleEngine(); }
+  }
+  function renderReviewReport(box) {
+    var report = h('section', 'review-report');
+    report.appendChild(h('div', 'report-title', 'Ringkasan permainan'));
+    var chart = svgEl('svg', { viewBox:'0 0 600 132', preserveAspectRatio:'none', role:'img', 'aria-label':'Grafik evaluasi dari sudut pandang putih' });
+    chart.appendChild(svgEl('line', { x1:0, y1:66, x2:600, y2:66, class:'chart-mid' }));
+    var vals = review.scores.filter(function(v){ return Number.isFinite(v); });
+    if (vals.length > 1) {
+      var pts = review.scores.map(function(v,i){
+        if (!Number.isFinite(v)) return null;
+        var x = i / Math.max(1, review.scores.length - 1) * 600;
+        var y = 66 - clamp(v, -1000, 1000) / 1000 * 58;
+        return x.toFixed(1)+','+y.toFixed(1);
+      }).filter(Boolean).join(' ');
+      chart.appendChild(svgEl('polyline', { points:pts, class:'chart-line' }));
+      review.scores.forEach(function(v,i){
+        if (!Number.isFinite(v)) return;
+        var x=i/Math.max(1,review.scores.length-1)*600, y=66-clamp(v,-1000,1000)/1000*58;
+        chart.appendChild(svgEl('circle',{cx:x,cy:y,r:3.5,class:'chart-dot'}));
+      });
+    } else report.appendChild(h('div','muted small','Grafik evaluasi belum memiliki data yang cukup.'));
+    report.appendChild(chart);
+    var stats = [{name:'Putih',color:0},{name:'Hitam',color:1}];
+    stats.forEach(function(side){
+      var rows=review.rows.filter(function(r){return (r.index%2===0?0:1)===side.color;});
+      var acc=rows.filter(function(r){return Number.isFinite(r.lossWp);}).map(function(r){return 100*Math.exp(-0.065*r.lossWp);});
+      var avg=acc.length?acc.reduce(function(a,b){return a+b;},0)/acc.length:null;
+      var card=h('div','report-player');
+      card.appendChild(h('div','report-player-name',side.name));
+      card.appendChild(h('div','report-accuracy',avg===null?'—':avg.toFixed(1)));
+      card.appendChild(h('div','muted small','Akurasi estimasi'));
+      report.appendChild(card);
+    });
+    var grid=h('div','report-counts');
+    var labels=[
+      ['Brilian','Brilliant'],['Bagus','Great'],['Rumit','Tricky'],['Terbaik','Best'],
+      ['Sangat Baik','Excellent'],['Baik','Good'],['Buku','Book'],['Tidak Akurat','Inaccuracy'],
+      ['Kesalahan','Mistake'],['Terlewat','Miss'],['Blunder','Blunder'],['Terpaksa','Forced']
+    ];
+    var head=h('div','report-count-head');
+    head.appendChild(h('span','','Kategori')); head.appendChild(h('span','','Putih')); head.appendChild(h('span','','Hitam')); grid.appendChild(head);
+    labels.forEach(function(pair){
+      var line=h('div','report-count-row');
+      line.appendChild(h('span','report-count-label',pair[0]));
+      [0,1].forEach(function(side){
+        var count=review.rows.filter(function(r){return r.label===pair[1] && (r.index%2===0?0:1)===side;}).length;
+        line.appendChild(h('strong','report-count-value '+pair[1].toLowerCase(),String(count)));
+      });
+      grid.appendChild(line);
+    });
+    report.appendChild(grid);
+    box.appendChild(report);
   }
   function renderReview() {
     var box = $('#reviewResults');
@@ -591,6 +649,7 @@
     if (!review.done) return;
     var counts = {};
     review.rows.forEach(function (r) { counts[r.label] = (counts[r.label] || 0) + 1; });
+    renderReviewReport(box);
     var summary = h('div', 'review-summary');
     ['Brilliant','Great','Best','Excellent','Good','Book','Forced','Tricky','Inaccuracy','Miss','Mistake','Blunder'].forEach(function (name) {
       if ((name === 'Brilliant' && S.hideBrilliant) || (name === 'Great' && S.hideGreat) || (name === 'Book' && S.hideBook)) return;
@@ -605,7 +664,7 @@
       var hiddenGrade = (r.cls === 'brilliant' && S.hideBrilliant) || (r.cls === 'great' && S.hideGreat) || (r.cls === 'book' && S.hideBook);
       var badge = hiddenGrade ? null : feedbackNode(r.cls); if (badge) row.appendChild(badge);
       row.appendChild(h('span', 'review-grade', r.label));
-      row.appendChild(h('span', 'review-loss', r.loss + ' cp'));
+      row.appendChild(h('span', 'review-loss', r.loss === null ? '—' : Math.round(r.loss) + ' cp'));
       row.onclick = (function (n) { return function () { game.goto(n + 1); afterChange(); }; })(r.index);
       box.appendChild(row);
     });
@@ -832,10 +891,7 @@
       review.index = job.reviewIndex + 1;
       var n = job.reviewIndex - 1;
       if (n >= 0) {
-        var sg = game.positionAt(n).turn === 0 ? 1 : -1;
-        var loss = Math.max(0, (review.scores[n] - review.scores[n + 1]) * sg) || 0;
-        var c = reviewClass(n, loss, review.best[n]);
-        review.rows[n] = { index: n, uci: review.moves[n], loss: loss, label: c[0], symbol: c[1], cls: c[2], best: review.best[n] };
+        review.rows[n] = reviewRowFor(n);
         renderBoard(); renderMoves();
       }
       if (review.index <= review.moves.length) eng.search(reviewJob(review.index));
