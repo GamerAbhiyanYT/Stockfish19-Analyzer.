@@ -184,15 +184,23 @@
       if (p) el.appendChild(pieceNode(p));
     }
     if (game.index > 0 && S.moveClassification) {
-      var grade = review && review.done ? review.rows[game.index - 1] : null;
-      var quickGrade = moveGrades[game.index - 1];
-      if (quickGrade && quickGrade.key !== (game.startFen + '|' + game.uciMoves(game.index).join(' '))) quickGrade = null;
-      grade = quickGrade || grade;
-      if (grade && !((grade.cls === 'brilliant' && S.hideBrilliant) || (grade.cls === 'great' && S.hideGreat) || (grade.cls === 'book' && S.hideBook))) {
+      var grade = gradeFor(game.index - 1);
+      if (grade && !gradeHidden(grade)) {
         var badge = feedbackNode(grade.cls);
         if (badge) { badge.classList.add('board-feedback'); sqEls[game.moves[game.index - 1].to].appendChild(badge); }
       }
     }
+  }
+
+  // Penilaian untuk ply ke-i (0-based): hasil penilaian cepat lebih diutamakan daripada review penuh.
+  function gradeFor(i) {
+    var key = game.startFen + '|' + game.uciMoves(i + 1).join(' '), q = moveGrades[i];
+    if (q && q.key === key) return q;
+    if (review && review.done && review.rows && review.rows[i]) return review.rows[i];
+    return null;
+  }
+  function gradeHidden(g) {
+    return (g.cls === 'brilliant' && S.hideBrilliant) || (g.cls === 'great' && S.hideGreat) || (g.cls === 'book' && S.hideBook);
   }
 
   function sqFromPoint(x, y) {
@@ -293,41 +301,49 @@
     return { x: (S.flip ? 7 - f : f) + 0.5, y: (S.flip ? r : 7 - r) + 0.5 };
   }
 
+  function svgEl(tag, attrs) {
+    var e = document.createElementNS(SVGNS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  }
+  // Panah simetris: batang dari pusat petak asal, kepala segitiga sama kaki dengan ujung
+  // tepat di pusat petak tujuan. Satu <g> berisi batang + kepala sehingga opasitas tidak menumpuk.
+  function drawArrow(pts, color) {
+    var n = pts.length, t = pts[n - 1], q = pts[n - 2];
+    var dx = t.x - q.x, dy = t.y - q.y, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
+    var HL = 0.5, HW = 0.25, SW = 0.2;
+    var bx = t.x - ux * HL, by = t.y - uy * HL;
+    var d = 'M ' + pts[0].x + ' ' + pts[0].y;
+    for (var i = 1; i < n - 1; i++) d += ' L ' + pts[i].x + ' ' + pts[i].y;
+    d += ' L ' + bx + ' ' + by;
+    var g = svgEl('g', { opacity: '0.85' });
+    g.appendChild(svgEl('path', { d: d, fill: 'none', stroke: color, 'stroke-width': SW, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+    g.appendChild(svgEl('polygon', { fill: color, points: t.x + ',' + t.y + ' ' + (bx - uy * HW) + ',' + (by + ux * HW) + ' ' + (bx + uy * HW) + ',' + (by - ux * HW) }));
+    arrowsEl.appendChild(g);
+  }
+
   function renderArrows() {
     while (arrowsEl.firstChild) arrowsEl.removeChild(arrowsEl.firstChild);
     if (!S.arrows || game.status()) return;
-    var from = -1, to = -1;
-    // Saat menelusuri permainan, tunjukkan langkah yang sedang dipilih.
-    // Pada posisi awal, tunjukkan rekomendasi engine (Top Lanjutan/Alternatif).
-    if (game.index > 0) {
-      var played = game.moves[game.index - 1]; from = played.from; to = played.to;
+    var u = null, color = ARROW_COLORS[0];
+    if (S.arrowMode === 'alternative') {
+      // Top Alternatif: langkah terbaik di posisi SEBELUM langkah yang sedang ditampilkan.
+      var g = game.index > 0 ? gradeFor(game.index - 1) : null;
+      u = g && g.best; color = ARROW_COLORS[2];
     } else {
+      // Top Lanjutan: langkah terbaik engine untuk posisi sekarang (bukan langkah yang dimainkan).
       if (!an.job || an.job.cancelled) return;
-      var lineIndex = S.arrowMode === 'alternative' ? 2 : 1;
-      var ln = an.lines[lineIndex] || (lineIndex === 2 ? null : an.lines[1]);
-      if (!ln || !ln.pv || !ln.pv.length) return;
-      var u = ln.pv[0]; from = C.sqFrom(u.substr(0, 2)); to = C.sqFrom(u.substr(2, 2));
+      var ln = an.lines[1]; u = ln && ln.pv && ln.pv[0];
     }
+    if (!u || u.length < 4) return;
+    var from = C.sqFrom(u.substr(0, 2)), to = C.sqFrom(u.substr(2, 2));
     if (from < 0 || to < 0) return;
     var a = center(from), b = center(to), dx = b.x - a.x, dy = b.y - a.y;
-    var knight = Math.abs(dx) * Math.abs(dy) === 2, d;
-    // Garis tepat dari pusat petak asal ke pusat petak tujuan.
-    // Untuk kuda, sumbu panjang ditempuh dahulu sebelum belok satu petak.
-    if (knight && Math.abs(dy) > Math.abs(dx)) d = 'M '+a.x+' '+a.y+' L '+a.x+' '+b.y+' L '+b.x+' '+b.y;
-    else if (knight) d = 'M '+a.x+' '+a.y+' L '+b.x+' '+a.y+' L '+b.x+' '+b.y;
-    else d = 'M '+a.x+' '+a.y+' L '+b.x+' '+b.y;
-    var path = document.createElementNS(SVGNS, 'path');
-    path.setAttribute('d', d); path.setAttribute('fill','none'); path.setAttribute('stroke',ARROW_COLORS[0]);
-    path.setAttribute('stroke-opacity','0.38'); path.setAttribute('stroke-width','0.13');
-    path.setAttribute('stroke-linecap','round'); path.setAttribute('stroke-linejoin','round');
-    var marker = document.createElementNS(SVGNS,'marker'); marker.setAttribute('id','arrowHead');
-    marker.setAttribute('markerWidth','0.42'); marker.setAttribute('markerHeight','0.42');
-    marker.setAttribute('refX','0.36'); marker.setAttribute('refY','0.21');
-    marker.setAttribute('orient','auto'); marker.setAttribute('markerUnits','userSpaceOnUse');
-    var tri=document.createElementNS(SVGNS,'path'); tri.setAttribute('d','M0,0 L0.42,0.21 L0,0.42 Z');
-    tri.setAttribute('fill',ARROW_COLORS[0]); tri.setAttribute('fill-opacity','0.38'); marker.appendChild(tri);
-    var defs=document.createElementNS(SVGNS,'defs'); defs.appendChild(marker); arrowsEl.appendChild(defs);
-    path.setAttribute('marker-end','url(#arrowHead)'); arrowsEl.appendChild(path);
+    var pts;
+    if (Math.abs(dx) * Math.abs(dy) === 2)   // kuda: bentuk L, sumbu panjang dahulu
+      pts = Math.abs(dy) > Math.abs(dx) ? [a, { x: a.x, y: b.y }, b] : [a, { x: b.x, y: a.y }, b];
+    else pts = [a, b];
+    drawArrow(pts, color);
   }
 
   /* ------------------------------------------------------------- status */
@@ -363,7 +379,10 @@
     if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
   }
   function plyCell(i) {
-    var d = h('div', 'mv' + (game.index === i + 1 ? ' cur' : ''), game.moves[i].san);
+    var d = h('div', 'mv' + (game.index === i + 1 ? ' cur' : ''));
+    d.appendChild(h('span', 'san', game.moves[i].san));
+    var g = S.moveClassification ? gradeFor(i) : null;
+    if (g && !gradeHidden(g)) { var bd = feedbackNode(g.cls); if (bd) d.appendChild(bd); }
     d.onclick = function () { game.goto(i + 1); afterChange(); };
     return d;
   }
@@ -404,64 +423,60 @@
       return prefix.length <= line.length && prefix.every(function (m, i) { return line[i] === m; });
     });
   }
-  function classifyMove(before, after, uci, bestMove, bestPv, beforeWhite, afterWhite, secondWhite, index) {
-    var mover = before.turn, m = before.parseUci(uci), best = bestMove === uci;
-    if (isBookMove(index, uci)) return ['Book', '▤', 'book'];
-    var moverBefore = mover === 0 ? beforeWhite : -beforeWhite;
-    var moverAfter = mover === 0 ? afterWhite : -afterWhite;
-    var loss = Math.max(0, moverBefore - moverAfter);
-    var legal = before.legalMoves();
-    if (legal.length === 1) return ['Forced', '↗', 'forced'];
-    if (best && moverBefore < -200 && moverAfter > moverBefore + 150) return ['Great', '!', 'great'];
-    var sacrifice = false;
-    if (best && m && bestPv && bestPv.length > 1 && !(m.flags & C.F_CAP)) {
-      var reply = after.parseUci(bestPv[1]);
-      var movingPiece = after.board[m.to], pieceType = C.typeOf(movingPiece);
-      sacrifice = !!(reply && reply.to === m.to && (reply.flags & C.F_CAP) && pieceType > C.P);
+  // Skor dikonversi ke peluang menang (%) agar +900 -> +500 tidak dianggap kesalahan besar.
+  function wpOf(cp) { cp = Math.max(-1000, Math.min(1000, cp)); return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1); }
+  var MAT_VAL = {}; MAT_VAL[C.P] = 1; MAT_VAL[C.N] = 3; MAT_VAL[C.B] = 3; MAT_VAL[C.R] = 5; MAT_VAL[C.Q] = 9;
+  function matDiff(pos, color) {
+    var s = 0;
+    for (var i = 0; i < 64; i++) { var p = pos.board[i]; if (!p) continue; s += (MAT_VAL[C.typeOf(p)] || 0) * (C.colorOf(p) === color ? 1 : -1); }
+    return s;
+  }
+  // Pengorbanan: setelah langkah + balasan pertama dalam PV, pemain kehilangan >= 2 poin materi.
+  function isSacrifice(before, pv) {
+    if (!pv || pv.length < 2) return false;
+    var p = before.clone(), us = before.turn, m0 = p.parseUci(pv[0]);
+    if (!m0) return false;
+    var base = matDiff(p, us);
+    p.make(m0);
+    var m1 = p.parseUci(pv[1]);
+    if (!m1) return false;
+    p.make(m1);
+    return matDiff(p, us) - base <= -2;
+  }
+  function gradeMove(before, uci, bestMove, bestPv, moverBefore, moverAfter, moverSecond, index) {
+    var best = bestMove === uci, wB = wpOf(moverBefore), wA = wpOf(moverAfter), loss = Math.max(0, wB - wA);
+    if (isBookMove(index, uci) && loss <= 8) return ['Book', '▤', 'book'];
+    if (before.legalMoves().length === 1) return ['Forced', '↗', 'forced'];
+    var pg = index > 0 ? gradeFor(index - 1) : null;
+    var prevBad = !!pg && (pg.cls === 'mistake' || pg.cls === 'blunder');
+    if (best && loss <= 6 && wB < 92 && wA >= 45 && isSacrifice(before, bestPv)) return ['Brilliant', '!!', 'brilliant'];
+    if (best && loss <= 6) {
+      var wS = moverSecond === null || moverSecond === undefined ? null : wpOf(moverSecond);
+      if ((wS !== null && wB - wS >= 12 && wB < 92 && wB > 8) || (moverBefore < -150 && moverAfter > moverBefore + 100))
+        return ['Great', '!', 'great'];
+      return ['Best', '★', 'best'];
     }
-    var secondMover = secondWhite === null || secondWhite === undefined ? null : (mover === 0 ? secondWhite : -secondWhite);
-    var bestIsClearlySuperior = secondMover !== null && moverBefore - secondMover >= 50;
-    // Brilliant sangat konservatif: best engine move, pengorbanan nyata yang ditangkap
-    // dalam PV, kompensasi tetap ada, dan kandidat kedua jelas lebih buruk.
-    if (best && sacrifice && bestIsClearlySuperior && moverAfter >= moverBefore - 30 && loss <= 30)
-      return ['Brilliant', '!!', 'brilliant'];
-    if (best && loss <= 8) return ['Best', '★', 'best'];
-    if (best && loss <= 25) return ['Excellent', '✓', 'excellent'];
-    if (loss <= 45) return ['Good', '✓', 'good'];
-    if (loss <= 100) return ['Inaccuracy', '?!', 'inaccuracy'];
-    if (moverBefore > 300 && moverAfter > 0 && loss > 100) return ['Miss', '×', 'miss'];
-    if (loss <= 200) return ['Mistake', '?', 'mistake'];
+    if (loss <= 1.5) return ['Excellent', '✓', 'excellent'];
+    if (loss <= 4) return ['Good', '✓', 'good'];
+    if (loss <= 20 && (prevBad || wB >= 80)) return ['Miss', '×', 'miss'];
+    if (loss <= 9) return ['Inaccuracy', '?!', 'inaccuracy'];
+    if (loss <= 20) return ['Mistake', '?', 'mistake'];
     return ['Blunder', '??', 'blunder'];
+  }
+  function classifyMove(before, after, uci, bestMove, bestPv, beforeWhite, afterWhite, secondWhite, index) {
+    var mover = before.turn, sg = mover === 0 ? 1 : -1;
+    var second = secondWhite === null || secondWhite === undefined ? null : secondWhite * sg;
+    return gradeMove(before, uci, bestMove, bestPv, beforeWhite * sg, afterWhite * sg, second, index);
   }
   function reviewClass(index, loss, bestMove) {
-    var before = game.positionAt(index), after = game.positionAt(index + 1);
-    var mover = before.turn, uci = review.moves[index], m = before.parseUci(uci);
-    var best = bestMove === uci, legal = before.legalMoves();
-    var beforeWhite = review.scores[index], afterWhite = review.scores[index + 1];
-    var moverBefore = mover === 0 ? beforeWhite : -beforeWhite;
-    var moverAfter = mover === 0 ? afterWhite : -afterWhite;
-    if (isBookMove(index, uci)) return ['Book', '▤', 'book'];
-    if (legal.length === 1) return ['Forced', '↗', 'forced'];
-    if (best && moverBefore < -200 && moverAfter > moverBefore + 150) return ['Great', '!', 'great'];
-    var pv = review.pv && review.pv[index], sacrifice = false, secondWhite = review.secondScores && review.secondScores[index];
-    if (best && m && pv && pv.length > 1 && !(m.flags & C.F_CAP)) {
-      var reply = after.parseUci(pv[1]);
-      sacrifice = !!(reply && reply.to === m.to && (reply.flags & C.F_CAP) && C.typeOf(after.board[m.to]) > C.P);
-    }
-    var secondMover = secondWhite === null || secondWhite === undefined ? null : (mover === 0 ? secondWhite : -secondWhite);
-    var clearlyBest = secondMover !== null && moverBefore - secondMover >= 50;
-    if (best && sacrifice && clearlyBest && moverAfter >= moverBefore - 30 && loss <= 30)
-      return ['Brilliant', '!!', 'brilliant'];
-    if (best && loss <= 8) return ['Best', '★', 'best'];
-    if (best && loss <= 25) return ['Excellent', '✓', 'excellent'];
-    if (loss <= 45) return ['Good', '✓', 'good'];
-    if (loss <= 100) return ['Inaccuracy', '?!', 'inaccuracy'];
-    if (moverBefore > 300 && moverAfter > 0 && loss > 100) return ['Miss', '×', 'miss'];
-    if (loss <= 200) return ['Mistake', '?', 'mistake'];
-    return ['Blunder', '??', 'blunder'];
+    var before = game.positionAt(index), mover = before.turn, sg = mover === 0 ? 1 : -1;
+    var sw = review.secondScores && review.secondScores[index];
+    var second = sw === null || sw === undefined ? null : sw * sg;
+    return gradeMove(before, review.moves[index], bestMove, review.pv && review.pv[index],
+      review.scores[index] * sg, review.scores[index + 1] * sg, second, index);
   }
   function startQuickMoveReview() {
-    if (!S.moveClassification || !engineReady || !eng || review.active || game.index < 1) return;
+    if ((!S.moveClassification && S.arrowMode !== 'alternative') || !engineReady || !eng || review.active || game.index < 1) return;
     var idx = game.index - 1, key = game.startFen + '|' + game.uciMoves(game.index).join(' ');
     if (moveGrades[idx] && moveGrades[idx].key === key) return;
     if (quickReview) return;
@@ -486,9 +501,9 @@
     var uci = game.uciMoves(q.index + 1)[q.index];
     var result = classifyMove(before, after, uci, q.best, q.pv,
       q.beforeWhite, q.afterWhite, q.secondWhite, q.index);
-    moveGrades[q.index] = { key: q.key, label: result[0], symbol: result[1], cls: result[2] };
+    moveGrades[q.index] = { key: q.key, label: result[0], symbol: result[1], cls: result[2], best: q.best };
     quickReview = null;
-    renderBoard();
+    renderBoard(); renderMoves(); renderArrows();
     if (q.resumeAnalyze) analyzing = true;
     scheduleEngine();
     refreshUi();
@@ -502,9 +517,9 @@
       var loss = a === undefined || b === undefined ? 0 : (mover === 0 ? a - b : b - a);
       loss = Math.max(0, loss);
       var c = reviewClass(i, loss, review.best[i]);
-      review.rows.push({ index: i, uci: review.moves[i], loss: loss, label: c[0], symbol: c[1], cls: c[2] });
+      review.rows.push({ index: i, uci: review.moves[i], loss: loss, label: c[0], symbol: c[1], cls: c[2], best: review.best[i] });
     }
-    renderReview();
+    renderReview(); renderBoard(); renderMoves(); renderArrows();
     toast('Analisis ' + review.rows.length + ' langkah selesai');
   }
   function renderReview() {
@@ -625,8 +640,8 @@
           var liveBefore = game.positionAt(game.index - 1), liveAfter = game.pos;
           var liveResult = classifyMove(liveBefore, liveAfter, pendingLiveGrade.uci, pendingLiveGrade.best,
             pendingLiveGrade.pv, pendingLiveGrade.beforeWhite, reviewScore(info.score, job.pos.turn), pendingLiveGrade.secondWhite, game.index - 1);
-          moveGrades[game.index - 1] = { key: liveKey, label: liveResult[0], symbol: liveResult[1], cls: liveResult[2] };
-          pendingLiveGrade = null; renderBoard();
+          moveGrades[game.index - 1] = { key: liveKey, label: liveResult[0], symbol: liveResult[1], cls: liveResult[2], best: pendingLiveGrade.best };
+          pendingLiveGrade = null; renderBoard(); renderMoves(); renderArrows();
         }
       }
       scheduleLines();
@@ -787,7 +802,7 @@
     var wasAnalyzing = analyzing;
     var previousMoves = game.index > 0 ? game.uciMoves(game.index - 1) : [];
     if (wasAnalyzing && S.moveClassification && an.job && an.job.type === 'analyze' &&
-        an.job.startFen === game.startFen && an.job.moves.join(' ') === previousMoves.join(' ') && an.lines[1] && an.lines[1].pv && an.lines[1].pv.length) {
+        an.depth >= 16 && an.job.startFen === game.startFen && an.job.moves.join(' ') === previousMoves.join(' ') && an.lines[1] && an.lines[1].pv && an.lines[1].pv.length) {
       pendingLiveGrade = { key: game.startFen + '|' + game.uciMoves(game.index).join(' '), uci: game.uciMoves(game.index)[game.index - 1],
         beforeWhite: an.lines[1].score.white, secondWhite: an.lines[2] ? an.lines[2].score.white : null,
         best: an.lines[1].pv[0], pv: an.lines[1].pv.slice() };
@@ -804,7 +819,7 @@
     scheduleEngine();
     // Saat analisis utama aktif, klasifikasi dihitung dari hasil pencarian posisi
     // sebelum dan sesudah langkah; jangan mengganti job utama dengan quick-review.
-    if (!wasAnalyzing && game.index > 0 && game.index === game.moves.length) startQuickMoveReview();
+    if (!pendingLiveGrade && game.index > 0) startQuickMoveReview();
   }
 
   /* ----------------------------------------------------------- navigasi */
@@ -1071,7 +1086,7 @@
       renderBoard();
     })));
     sV.appendChild(field('Panah langkah', null, mkSwitch(S.arrows, function (v) { S.arrows = v; saveSettings(); renderArrows(); })));
-    sV.appendChild(field('Mode panah', 'Top Lanjutan = langkah terbaik · Top Alternatif = kandidat kedua', mkSelect([['continuation','Top Lanjutan'],['alternative','Top Alternatif']], S.arrowMode, function(v){S.arrowMode=v;settingChanged(true);})));
+    sV.appendChild(field('Mode panah', 'Top Lanjutan = langkah terbaik selanjutnya · Top Alternatif = langkah terbaik di posisi sebelumnya', mkSelect([['continuation','Top Lanjutan'],['alternative','Top Alternatif']], S.arrowMode, function(v){S.arrowMode=v;settingChanged(true);})));
     sV.appendChild(field('Sembunyikan Brilliant', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideBrilliant, function(v){S.hideBrilliant=v;saveSettings();renderBoard();renderReview();})));
     sV.appendChild(field('Sembunyikan Great', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideGreat, function(v){S.hideGreat=v;saveSettings();renderBoard();renderReview();})));
     sV.appendChild(field('Sembunyikan Book', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideBook, function(v){S.hideBook=v;saveSettings();renderBoard();renderReview();})));
