@@ -183,3 +183,24 @@ details.sect summary { cursor: pointer; font-weight: 600; padding-bottom: 10px; 
 .sq.last.g-miss::before { background: rgba(255,119,105,.55); }
 .sq.last.g-blunder::before { background: rgba(250,65,45,.55); }
 .sq.last.g-tricky::before { background: rgba(150,110,210,.55); }
+
+/* Laporan ulasan permainan */
+.review-report { background:linear-gradient(145deg,#26382d,#1d2a25); border:1px solid #3a5945; border-radius:14px; padding:12px; margin:10px 0 14px; }
+.report-title { font-weight:800; margin-bottom:8px; }
+.review-report svg { display:block; width:100%; height:112px; background:rgba(10,15,12,.42); border-radius:8px; overflow:visible; }
+.chart-mid { stroke:rgba(255,255,255,.25); stroke-width:1; }
+.chart-line { fill:none; stroke:#f1f1f1; stroke-width:4; stroke-linecap:round; stroke-linejoin:round; }
+.chart-dot { fill:#e9b36a; stroke:#fff; stroke-width:1; }
+.report-player { display:inline-flex; vertical-align:top; width:calc(50% - 5px); margin:10px 4px 8px 0; padding:9px; border-radius:9px; background:rgba(0,0,0,.18); flex-direction:column; align-items:center; }
+.report-player-name { font-size:13px; font-weight:700; }
+.report-accuracy { font-size:28px; font-weight:900; line-height:1.2; color:#e9f0e6; font-variant-numeric:tabular-nums; }
+.report-counts { margin-top:8px; }
+.report-count-head,.report-count-row { display:grid; grid-template-columns:1fr 48px 48px; gap:8px; align-items:center; padding:5px 2px; border-top:1px solid rgba(255,255,255,.1); }
+.report-count-head { color:#c5d0c6; font-size:11px; font-weight:700; }
+.report-count-head span:not(:first-child),.report-count-value { text-align:center; }
+.report-count-label { font-size:12px; font-weight:600; }
+.report-count-value { font-size:15px; font-variant-numeric:tabular-nums; }
+.report-count-value.brilliant {color:#35c8ae}.report-count-value.great {color:#8ab7db}.report-count-value.tricky {color:#a58aff}
+.report-count-value.best,.report-count-value.excellent,.report-count-value.good {color:#8acb75}
+.report-count-value.book {color:#d9b28e}.report-count-value.inaccuracy {color:#f2cf46}
+.report-count-value.mistake {color:#f5a15f}.report-count-value.miss {color:#f47c79}.report-count-value.blunder {color:#ff5148}
