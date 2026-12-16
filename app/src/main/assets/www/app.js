@@ -461,31 +461,62 @@
     });
     return best;
   }
-  // Buah (bukan pion) sengaja dibiarkan bisa direbut dengan rugi bersih >= 2 poin.
+  // Perwira (bukan pion) sengaja dibiarkan bisa direbut dengan rugi bersih >= 2 poin.
   function leavesPiece(before, uci) {
     var p = before.clone(), m = p.parseUci(uci);
-    if (!m || C.typeOf(p.board[m.from]) === C.P) return false;
-    var got = MAT_VAL[C.typeOf(p.board[m.to])] || 0;
+    if (!m) return false;
+    var got = MAT_VAL[C.typeOf(p.board[m.to])] || 0, us = before.turn;
     p.make(m);
-    return exchange(p, m.to) - got >= 2;
+    // Periksa SEMUA perwira sendiri, bukan hanya yang baru melangkah.
+    return p.board.some(function (x, sq) {
+      return !!x && C.colorOf(x) === us && C.typeOf(x) !== C.P && C.typeOf(x) !== C.K && exchange(p, sq) - got >= 2;
+    });
   }
+  // Tricky: ancaman baru (skakmat 1 langkah atau garpu) dari buah yang tidak bisa direbut.
+  function makesThreat(before, uci) {
+    var p = before.clone(), m = p.parseUci(uci);
+    if (!m) return false;
+    var us = before.turn, fwd = (m.to >> 3) - (m.from >> 3);
+    if ((us === 0 ? fwd : -fwd) < 0 || p.board[m.to]) return false; // langkah mundur / makan biasa
+    p.make(m);
+    if (p.inCheck()) {
+      // skak sekaligus menyerang perwira lain
+      if (exchange(p, m.to) > 0) return false;
+    } else if (exchange(p, m.to) > 0) return false;
+    var check = p.inCheck(), mine = MAT_VAL[C.typeOf(p.board[m.to])] || 100;
+    var q = p.clone(); q.turn = us; q.ep = -1;
+    var seen = {}, targets = check ? 1 : 0, mate = false;
+    q.legalMoves().forEach(function (n) {
+      var t = q.board[n.to];
+      if (n.from === m.to && t && !seen[n.to] && C.typeOf(t) !== C.K) {
+        seen[n.to] = true;
+        if ((MAT_VAL[C.typeOf(t)] || 0) > mine || (C.typeOf(t) !== C.P && exchange(q, n.to) > 0)) targets++;
+      }
+      if (!check && !mate) { var r = q.clone(); r.make(n); if (r.inCheck() && !r.legalMoves().length) mate = true; }
+    });
+    return mate || targets >= 2;
+  }
+  function zone(w) { return w < 35 ? 0 : w > 65 ? 2 : 1; }
+  // Urutan: Forced, Book, Brilliant, Great, Best, Miss, Tricky, lalu tabel peluang menang.
   function gradeMove(before, uci, bestMove, bestPv, moverBefore, moverAfter, moverSecond, index) {
-    var best = bestMove === uci, wB = wpOf(moverBefore), wA = wpOf(moverAfter), loss = Math.max(0, wB - wA);
-    if (isBookMove(index, uci) && loss <= 8) return ['Book', '▤', 'book'];
+    var best = bestMove === uci, wB = wpOf(moverBefore), wA = wpOf(moverAfter);
+    var loss = best ? 0 : Math.max(0, wB - wA), near = best || loss <= 2;
     if (before.legalMoves().length === 1) return ['Forced', '↗', 'forced'];
-    var pg = index > 0 ? gradeFor(index - 1) : null;
-    var prevBad = !!pg && (pg.cls === 'mistake' || pg.cls === 'blunder');
-    if ((best || loss <= 2) && loss <= 6 && wB < 92 && wA >= 45 && (leavesPiece(before, uci) || (best && isSacrifice(before, bestPv)))) return ['Brilliant', '!!', 'brilliant'];
-    if (best && loss <= 6) {
-      var wS = moverSecond === null || moverSecond === undefined ? null : wpOf(moverSecond);
-      if ((wS !== null && wB - wS >= 12 && wB < 92 && wB > 8) || (moverBefore < -150 && moverAfter > moverBefore + 100))
-        return ['Great', '!', 'great'];
-      return ['Best', '★', 'best'];
+    if (isBookMove(index, uci) && loss <= 5) return ['Book', '▤', 'book'];
+    if (near && wB < 92 && wA >= 45 && (leavesPiece(before, uci) || (best && isSacrifice(before, bestPv))))
+      return ['Brilliant', '!!', 'brilliant'];
+    if (best && moverSecond !== null && moverSecond !== undefined) {
+      var wS = wpOf(moverSecond), gap = wA - wS;
+      if ((zone(wS) < zone(wA) && gap >= 10) || (gap >= 20 && wB < 92)) return ['Great', '!', 'great'];
     }
-    if (loss <= 1.5) return ['Excellent', '✓', 'excellent'];
-    if (loss <= 4) return ['Good', '✓', 'good'];
-    if (loss <= 20 && (prevBad || wB >= 80)) return ['Miss', '×', 'miss'];
-    if (loss <= 9) return ['Inaccuracy', '?!', 'inaccuracy'];
+    if (best) return ['Best', '★', 'best'];
+    var pg = index > 0 ? gradeFor(index - 1) : null;
+    if (pg && (pg.cls === 'mistake' || pg.cls === 'blunder') && wB >= 65 && wA <= 65 && loss > 5)
+      return ['Miss', '×', 'miss'];
+    if (loss > 2 && loss <= 10 && makesThreat(before, uci)) return ['Tricky', '?!', 'tricky'];
+    if (loss <= 2) return ['Excellent', '✓', 'excellent'];
+    if (loss <= 5) return ['Good', '✓', 'good'];
+    if (loss <= 10) return ['Inaccuracy', '?!', 'inaccuracy'];
     if (loss <= 20) return ['Mistake', '?', 'mistake'];
     return ['Blunder', '??', 'blunder'];
   }
@@ -561,7 +592,7 @@
     var counts = {};
     review.rows.forEach(function (r) { counts[r.label] = (counts[r.label] || 0) + 1; });
     var summary = h('div', 'review-summary');
-    ['Brilliant','Great','Best','Excellent','Good','Inaccuracy','Mistake','Blunder'].forEach(function (name) {
+    ['Brilliant','Great','Best','Excellent','Good','Book','Forced','Tricky','Inaccuracy','Miss','Mistake','Blunder'].forEach(function (name) {
       if ((name === 'Brilliant' && S.hideBrilliant) || (name === 'Great' && S.hideGreat) || (name === 'Book' && S.hideBook)) return;
       if (counts[name]) summary.appendChild(h('span', 'review-pill ' + name.toLowerCase(), name + ' ' + counts[name]));
     });

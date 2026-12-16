@@ -182,3 +182,4 @@ details.sect summary { cursor: pointer; font-weight: 600; padding-bottom: 10px; 
 .sq.last.g-mistake::before { background: rgba(255,164,89,.55); }
 .sq.last.g-miss::before { background: rgba(255,119,105,.55); }
 .sq.last.g-blunder::before { background: rgba(250,65,45,.55); }
+.sq.last.g-tricky::before { background: rgba(150,110,210,.55); }
