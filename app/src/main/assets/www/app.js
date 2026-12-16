@@ -51,7 +51,7 @@
     multipv: 1, threads: Math.max(1, cores), hash: 256,
     limitMode: 'inf', limitDepth: 99, limitTime: 3600, reviewDepth: 30,
     play: { on: false, color: 'w', limitStrength: true, elo: 1500, skill: 10, mode: 'time', time: 1000, depth: 10 },
-    opts: {}, flip: false, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', moveClassification: true, hideBrilliant: false, hideGreat: false, hideBook: false
+    opts: {}, flip: false, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', moveClassification: true, liveAnalysis: true, hideBrilliant: false, hideGreat: false, hideBook: false
   };
   var S = (function () {
     var saved = store.get('settings', {}) || {}, s = JSON.parse(JSON.stringify(DEF)), k;
@@ -83,7 +83,7 @@
   function saveGame() { store.set('game', { fen: game.startFen, moves: game.uciMoves(game.moves.length), index: game.index }); }
 
   /* ------------------------------------------------------------ status UI */
-  var eng = null, engineReady = false, analyzing = false, paused = false;
+  var eng = null, engineReady = false, analyzing = S.liveAnalysis !== false, paused = false;
   var nets = [], netInfo = null;
 
   var GLYPH = { 1: '♟', 2: '♞', 3: '♝', 4: '♜', 5: '♛', 6: '♚' };
@@ -831,15 +831,14 @@
     var hint = $('#hint');
     if (!engineReady) hint.textContent = eng && eng.state === 'dead' ? 'Mesin berhenti. Tutup dan buka ulang aplikasi.' : 'Menunggu mesin…';
     else if (game.status()) hint.textContent = 'Permainan selesai — tidak ada yang dianalisis.';
-    else if (!analyzing) hint.textContent = 'Tekan "Mulai analisis" atau main lawan mesin lewat tab Mesin. Ketuk satu baris untuk memainkan langkah pertamanya.';
+    else if (!analyzing) hint.textContent = 'Live Analysis nonaktif. Aktifkan untuk menganalisis posisi dan menilai setiap langkah yang Anda mainkan.';
     else hint.textContent = '';
     var btn = $('#bAnalyze');
     btn.disabled = !engineReady;
     $('#bReview').disabled = !engineReady || !game.moves.length;
     $('#bReview').textContent = review.active ? '■ Hentikan analisis langkah' : (review.done ? '↻ Analisis ulang seluruh permainan' : '♟ Analisis seluruh permainan');
-    if (analyzing && an.done) { btn.textContent = '↻ Analisis ulang'; btn.classList.remove('stop'); }
-    else if (analyzing) { btn.textContent = '■ Berhenti'; btn.classList.add('stop'); }
-    else { btn.textContent = '▶ Mulai analisis'; btn.classList.remove('stop'); }
+    if (analyzing) { btn.textContent = '● Live Analysis: Aktif · Matikan'; btn.classList.add('stop'); }
+    else { btn.textContent = '▶ Aktifkan Live Analysis'; btn.classList.remove('stop'); }
   }
 
   function goString(mode, depth, secs) {
@@ -966,18 +965,20 @@
 
   $('#bAnalyze').onclick = function () {
     if (!engineReady) return;
-    if (S.moveClassification && !analyzing && !review.active && !review.done && game.moves.length) {
-      startReview(); review.resume = true; return;
+    // Tombol ini khusus Live Analysis. Ulasan semua langkah tetap di tombol bReview.
+    if (review.active) {
+      review.active = false;
+      if (eng) eng.stop();
+      renderReview();
     }
-    if (analyzing && an.done) { an = freshAn(); scheduleEngine(); return; }
     analyzing = !analyzing;
-    if (!analyzing) { an.job = an.job; }
-    // Jangan biarkan toggle analisis membatalkan penilaian langkah dan meninggalkan
-    // quickReview menggantung. Penilaian aktif dimulai ulang setelah status tombol berubah.
+    S.liveAnalysis = analyzing;
+    saveSettings();
     if (quickReview) { quickReview = null; quickReviewSeq++; }
+    if (analyzing) an = freshAn();
     scheduleEngine();
     renderLines();
-    if (S.moveClassification && game.index > 0 && game.index === game.moves.length)
+    if (analyzing && S.moveClassification && game.index > 0 && game.index === game.moves.length)
       startQuickMoveReview();
   };
 
@@ -987,7 +988,7 @@
 
   function newGame(fen) {
     try { game = new C.Game(fen || C.START_FEN); } catch (e) { toast('FEN tidak valid: ' + e.message, 3600); return false; }
-    analyzing = false; paused = false; S.play.on = false;
+    paused = false; S.play.on = false;
     review = { active: false, done: false, index: 0, scores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
     selected = -1; selMoves = []; drag = null; promoPending = null;
     $('#reviewResults').textContent = '';
@@ -1063,7 +1064,7 @@
         reviewPlayers = { white: imported.headers && imported.headers.White || 'Putih',
           black: imported.headers && imported.headers.Black || 'Hitam' };
         game.goto(game.moves.length);
-        analyzing = false; review = { active:false, done:false, index:0, scores:[], best:[], rows:[], moves:[], fen:'', depth:14 };
+        review = { active:false, done:false, index:0, scores:[], best:[], rows:[], moves:[], fen:'', depth:14 };
         if (eng) { eng.stop(); eng.newGame(); } afterChange();
         toast('PGN berhasil dimuat · ' + game.moves.length + ' langkah');
       }
