@@ -438,7 +438,10 @@
     'g1f3 d7d5 g2g3 g8f6 f1g2 e7e6 e1g1 f8e7 d2d3 e8g8',
     'c2c4 e7e5 b1c3 g8f6 g2g3 d7d5'
   ].map(function (s) { return s.split(' '); });
+  // Book = posisi sesudah langkah ada di jalur teori (openings.js: database ECO). Cadangan: daftar kecil di atas.
   function isBookMove(index, uci) {
+    var BK = window.OPENING_BOOK;
+    if (BK && index < 40 && index < game.moves.length && BK[keyAt(index + 1)]) return true;
     var prefix = game.uciMoves(index).concat([uci]);
     return prefix.length <= 10 && OPENING_BOOK_LINES.some(function (line) {
       return prefix.length <= line.length && prefix.every(function (m, i) { return line[i] === m; });
@@ -1126,6 +1129,32 @@
     refreshUi();
   }
 
+  /* ----------------------------------------------------------- nama pembukaan (ECO) */
+  var lastOpeningName = '';
+  function openingAt(n) {       // pembukaan bernama terdalam pada posisi ke-n atau sebelumnya
+    var O = window.OPENINGS;
+    if (!O) return null;
+    for (var i = Math.min(n, game.moves.length, 60); i >= 1; i--) {
+      var o = O[keyAt(i)];
+      if (o) return { eco: o[0], name: o[1], ply: i };
+    }
+    return null;
+  }
+  function renderOpening(announce) {
+    var el = $('#openingName');
+    if (!el) {
+      el = h('div'); el.id = 'openingName';
+      el.style.cssText = 'margin:6px 12px 0;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.07);font-size:13px;line-height:1.3;display:none';
+      var st = $('#status');
+      if (st && st.parentNode) st.parentNode.insertBefore(el, st.nextSibling);
+    }
+    var o = openingAt(game.index);
+    el.style.display = o ? '' : 'none';
+    el.textContent = o ? '📖 ' + o.eco + ' · ' + o.name : '';
+    if (o && announce && o.name !== lastOpeningName) toast('Pembukaan: ' + o.name + ' (' + o.eco + ')', 3400);
+    lastOpeningName = o ? o.name : '';
+  }
+
   function afterChange() {
     if (review.active) { review.active = false; if (eng) eng.stop(); }
     if (review.done && (review.fen !== game.startFen || review.moves.join(' ') !== game.uciMoves(game.moves.length).join(' '))) {
@@ -1137,6 +1166,7 @@
     // Nilai yang sudah ada di cache (mis. dari Live Analysis posisi sebelumnya) langsung dipakai.
     regradeAll();
     renderBoard(); renderMoves(); renderStatus(); renderLines(); renderArrows();
+    renderOpening(game.index > 0 && game.index === game.moves.length);
     // Live Analysis posisi baru selalu dijadwalkan lebih dulu. Antrean klasifikasi baru boleh jalan
     // setelah Live Analysis matang (lihat scheduleEngine/clsKick) - tidak pernah menggantikannya.
     scheduleEngine();
@@ -1179,6 +1209,7 @@
     // Buang seluruh hasil dari permainan sebelumnya agar tidak ada badge,
     // klasifikasi, atau laporan lama yang terbawa ke papan baru.
     moveGrades = Object.create(null); evalCache = Object.create(null); clsAttempts = Object.create(null); termChecked = Object.create(null);
+    lastOpeningName = '';
     if (clsTimer) { clearTimeout(clsTimer); clsTimer = 0; }
     review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
     reviewPlayers = { white: 'Putih', black: 'Hitam' };
@@ -1577,7 +1608,7 @@
 
   // Pintu uji (hanya aktif bila halaman menyetel window.__AXTEST = {} sebelum memuat skrip).
   if (window.__AXTEST) window.__AXTEST = { gradeMove: gradeMove, wpOf: wpOf, isSacrifice: isSacrifice, game: function () { return game; },
-    cache: function () { return evalCache; }, grades: function () { return moveGrades; }, CLS: CLS };
+    cache: function () { return evalCache; }, openingAt: openingAt, isBookMove: isBookMove, grades: function () { return moveGrades; }, CLS: CLS };
 
   /* --------------------------------------------------------------- mulai */
   layoutBoard();
