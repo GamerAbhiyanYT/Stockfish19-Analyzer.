@@ -995,7 +995,15 @@
   function newGame(fen) {
     try { game = new C.Game(fen || C.START_FEN); } catch (e) { toast('FEN tidak valid: ' + e.message, 3600); return false; }
     paused = false; S.play.on = false;
-    review = { active: false, done: false, index: 0, scores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
+
+    // Buang seluruh hasil dari permainan sebelumnya agar tidak ada badge,
+    // klasifikasi, atau laporan lama yang terbawa ke papan baru.
+    quickReview = null; quickReviewSeq++; pendingLiveGrade = null;
+    moveGrades = Object.create(null);
+    review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
+    reviewPlayers = { white: 'Putih', black: 'Hitam' };
+    an = freshAn();
+
     selected = -1; selMoves = []; drag = null; promoPending = null;
     $('#reviewResults').textContent = '';
     if (eng) { eng.stop(); eng.newGame(); }
