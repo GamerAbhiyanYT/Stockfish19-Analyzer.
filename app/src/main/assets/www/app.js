@@ -337,7 +337,8 @@
     if (S.arrowMode === 'alternative') {
       // Top Alternatif: langkah terbaik di posisi SEBELUM langkah yang sedang ditampilkan.
       var g = game.index > 0 ? gradeFor(game.index - 1) : null;
-      u = g && g.best; color = ARROW_COLORS[2];
+      var prevRec = game.index > 0 ? evalCache[keyAt(game.index - 1)] : null;
+      u = (g && g.best) || (prevRec && prevRec.best); color = ARROW_COLORS[2];
     } else {
       // Top Lanjutan: langkah terbaik engine untuk posisi sekarang (bukan langkah yang dimainkan).
       // Gunakan PV terbaik yang sudah tersedia meskipun pencarian baru saja selesai.
@@ -398,11 +399,21 @@
 
   /* ------------------------------------------------------------ analisis */
   var an = freshAn();
-  function freshAn() { return { job: null, lines: {}, depth: 0, seldepth: 0, nps: 0, nodes: 0, hashfull: 0, time: 0, done: false }; }
+  function freshAn() { return { job: null, key: '', lines: {}, depth: 0, seldepth: 0, nps: 0, nodes: 0, hashfull: 0, time: 0, done: false }; }
 
   // Analisis per langkah: evaluasi posisi sebelum dan sesudah setiap ply.
   var review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
-  var moveGrades = Object.create(null), quickReview = null, quickReviewSeq = 0, pendingLiveGrade = null;
+  var moveGrades = Object.create(null);
+
+  /* Klasifikasi langkah memakai CACHE evaluasi per posisi (kunci = 4 kolom pertama FEN).
+   * - Live Analysis selalu mendapat prioritas; hasilnya otomatis disalin ke cache bila sudah cukup dalam.
+   * - Pencarian klasifikasi ("cls") hanya mengisi posisi yang belum punya evaluasi, dan hanya berjalan
+   *   bila Live Analysis posisi aktif sudah "matang" (depth >= LIVE_READY) serta memberi jeda CLS.SLICE.
+   * - Evaluasi "sebelum" suatu langkah = evaluasi "sesudah" langkah sebelumnya (posisi yang sama),
+   *   sehingga tidak ada dua pencarian berbeda yang saling bertabrakan noise-nya. */
+  var CLS = { DEPTH: 16, MIN: 12, LIVE_READY: 12, DEEP: 20, TIME_NEW: 3000, TIME_OLD: 1200, TIME_DEEP: 6000, SLICE: 1500, VERIFY_RECENT: 6 };
+  var evalCache = Object.create(null), clsAttempts = Object.create(null), termChecked = Object.create(null);
+  var lastClsEnd = 0, clsTimer = 0;
   var reviewPlayers = { white:'Putih', black:'Hitam' };
   function reviewScore(sc, turn) {
     if (!sc) return null;
@@ -441,17 +452,18 @@
     for (var i = 0; i < 64; i++) { var p = pos.board[i]; if (!p) continue; s += (MAT_VAL[C.typeOf(p)] || 0) * (C.colorOf(p) === color ? 1 : -1); }
     return s;
   }
-  // Pengorbanan: setelah langkah + balasan pertama dalam PV, pemain kehilangan >= 2 poin materi.
+  // Pengorbanan nyata: sampai ply ke-4 PV (setelah balasan lawan) materi pemain masih turun >= 2 poin.
+  // Pertukaran biasa (kehilangan lalu merebut kembali) tidak dihitung.
   function isSacrifice(before, pv) {
     if (!pv || pv.length < 2) return false;
-    var p = before.clone(), us = before.turn, m0 = p.parseUci(pv[0]);
-    if (!m0) return false;
-    var base = matDiff(p, us);
-    p.make(m0);
-    var m1 = p.parseUci(pv[1]);
-    if (!m1) return false;
-    p.make(m1);
-    return matDiff(p, us) - base <= -2;
+    var p = before.clone(), us = before.turn, base = matDiff(p, us), last = null;
+    for (var i = 0; i < pv.length && i < 4; i++) {
+      var m = p.parseUci(pv[i]);
+      if (!m) break;
+      p.make(m);
+      if (i % 2 === 1) last = matDiff(p, us) - base;
+    }
+    return last !== null && last <= -2;
   }
   // Materi terbesar yang bisa direbut pihak yang jalan lewat pertukaran di petak sq.
   function exchange(pos, sq) {
@@ -507,33 +519,68 @@
     return mate || targets >= 2;
   }
   function zone(w) { return w < 35 ? 0 : w > 65 ? 2 : 1; }
+  // Langkah ini merebut kembali bidak yang baru saja memakan (rekaptur sederhana)?
+  function isRecapture(index) {
+    if (index < 1) return false;
+    var prev = game.moves[index - 1], cur = game.moves[index];
+    return !!(prev && cur && prev.to === cur.to && /x/.test(prev.san));
+  }
   // Urutan: Forced, Book, Brilliant, Great, Best, Miss, Tricky, lalu tabel peluang menang.
-  function gradeMove(before, uci, bestMove, bestPv, moverBefore, moverAfter, moverSecond, index) {
-    var best = bestMove === uci, wB = wpOf(moverBefore), wA = wpOf(moverAfter);
-    var loss = best ? 0 : Math.max(0, wB - wA), near = best || loss <= 2;
+  // isBest   : langkah yang dimainkan = langkah terbaik mesin (atau setara).
+  // solid    : evaluasi cukup dalam/diverifikasi. Brilliant & Great HANYA diberikan bila solid;
+  //            bila belum, hasilnya sementara "Best" dengan penanda pending (diverifikasi lebih dalam).
+  // Hasil: [label, simbol, kelas, pending]
+  function gradeMove(before, uci, isBest, bestPv, moverBefore, moverAfter, moverSecond, index, solid) {
+    var wB = wpOf(moverBefore), wA = wpOf(moverAfter);
+    var loss = isBest ? 0 : Math.max(0, wB - wA), near = isBest || loss <= 1.5;
     if (before.legalMoves().length === 1) return ['Forced', '↗', 'forced'];
     if (isBookMove(index, uci) && loss <= 5) return ['Book', '▤', 'book'];
-    if (near && wB < 92 && wA >= 45 && (leavesPiece(before, uci) || (best && isSacrifice(before, bestPv))))
-      return ['Brilliant', '!!', 'brilliant'];
-    if (best && moverSecond !== null && moverSecond !== undefined) {
-      var wS = wpOf(moverSecond), gap = wA - wS;
-      if ((zone(wS) < zone(wA) && gap >= 10) || (gap >= 20 && wB < 92)) return ['Great', '!', 'great'];
+    var wS = (moverSecond === null || moverSecond === undefined) ? null : wpOf(moverSecond);
+    var recap = isRecapture(index), pend = false;
+    // Brilliant: langkah terbaik/hampir terbaik dengan pengorbanan nyata yang bertahan di PV,
+    // posisi sesudahnya tidak buruk, sebelumnya belum menang telak, dan bukan satu-satunya
+    // langkah yang "kebetulan" sama baiknya dengan alternatif.
+    if (near && wB < 85 && wA >= 50 && !recap && (wS === null || wA - wS >= 4) &&
+        (leavesPiece(before, uci) || (isBest && isSacrifice(before, bestPv)))) {
+      if (solid) return ['Brilliant', '!!', 'brilliant'];
+      pend = true;
     }
-    if (best) return ['Best', '★', 'best'];
-    var pg = index > 0 ? gradeFor(index - 1) : null;
-    if (pg && (pg.cls === 'mistake' || pg.cls === 'blunder') && wB >= 65 && wA <= 65 && loss > 5)
-      return ['Miss', '×', 'miss'];
-    if (loss > 2 && loss <= 10 && makesThreat(before, uci)) return ['Tricky', '?!', 'tricky'];
-    if (loss <= 2) return ['Excellent', '✓', 'excellent'];
-    if (loss <= 5) return ['Good', '✓', 'good'];
-    if (loss <= 10) return ['Inaccuracy', '?!', 'inaccuracy'];
-    if (loss <= 20) return ['Mistake', '?', 'mistake'];
-    return ['Blunder', '??', 'blunder'];
+    // Great: langkah terbaik yang kritis — mengubah kalah menjadi imbang / imbang menjadi menang,
+    // atau satu-satunya langkah yang mempertahankan posisi. Bukan rekaptur biasa, bukan posisi menang telak.
+    if (isBest && wS !== null && !recap && wB < 90) {
+      var gap = wA - wS;
+      if ((zone(wS) < zone(wA) && gap >= 12) || (gap >= 20 && wA >= 30)) {
+        if (solid) return ['Great', '!', 'great'];
+        pend = true;
+      }
+    }
+    var out;
+    if (isBest) out = ['Best', '★', 'best'];
+    else {
+      var pg = index > 0 ? gradeFor(index - 1) : null;
+      if (pg && (pg.cls === 'mistake' || pg.cls === 'blunder') && wB >= 65 && wA <= 65 && loss > 5)
+        out = ['Miss', '×', 'miss'];
+      else if (loss > 2 && loss <= 10 && makesThreat(before, uci)) out = ['Tricky', '?!', 'tricky'];
+      else if (loss <= 2) out = ['Excellent', '✓', 'excellent'];
+      else if (loss <= 5) out = ['Good', '✓', 'good'];
+      else {
+        // Batas keparahan bila posisi masih jelas menang sesudah langkah (menghindari "blunder" palsu
+        // saat +9 menjadi +6): >=90% -> paling buruk Good, >=80% -> Inaccuracy, >=65% -> Mistake.
+        var cap = wA >= 90 ? 2 : wA >= 80 ? 3 : wA >= 65 ? 4 : 5;
+        var lvl = loss <= 10 ? 3 : loss <= 20 ? 4 : 5;
+        lvl = Math.min(lvl, cap);
+        out = lvl === 2 ? ['Good', '✓', 'good'] : lvl === 3 ? ['Inaccuracy', '?!', 'inaccuracy'] :
+          lvl === 4 ? ['Mistake', '?', 'mistake'] : ['Blunder', '??', 'blunder'];
+      }
+    }
+    out.push(pend);
+    return out;
   }
-  function classifyMove(before, after, uci, bestMove, bestPv, beforeWhite, afterWhite, secondWhite, index) {
+  // Dipakai Analisis seluruh permainan (depth dipilih pengguna) -> dianggap solid bila depth >= 14.
+  function classifyMove(before, uci, bestMove, bestPv, beforeWhite, afterWhite, secondWhite, index, solid) {
     var mover = before.turn, sg = mover === 0 ? 1 : -1;
     var second = secondWhite === null || secondWhite === undefined ? null : secondWhite * sg;
-    return gradeMove(before, uci, bestMove, bestPv, beforeWhite * sg, afterWhite * sg, second, index);
+    return gradeMove(before, uci, bestMove === uci, bestPv, beforeWhite * sg, afterWhite * sg, second, index, solid);
   }
   function reviewClass(index, loss, bestMove) {
     var before = game.positionAt(index), mover = before.turn, sg = mover === 0 ? 1 : -1;
@@ -542,8 +589,8 @@
       return ['Tidak Dinilai', '—', 'unknown'];
     var sw = review.secondScores && review.secondScores[index];
     var second = sw === null || sw === undefined ? null : sw * sg;
-    return gradeMove(before, review.moves[index], bestMove, review.pv && review.pv[index],
-      a * sg, b * sg, second, index);
+    return gradeMove(before, review.moves[index], bestMove === review.moves[index], review.pv && review.pv[index],
+      a * sg, b * sg, second, index, (review.depth || 14) >= 14);
   }
   function reviewRowFor(index) {
     var a = review.scores[index], b = review.scores[index + 1];
@@ -555,48 +602,175 @@
     return { index:index, uci:review.moves[index], loss:loss, lossWp:lossWp,
       label:c[0], symbol:c[1], cls:c[2], best:review.best[index] };
   }
-  function startQuickMoveReview() {
-    if ((!S.moveClassification && S.arrowMode !== 'alternative') || !engineReady || !eng || review.active || game.index < 1) return false;
-    if (quickReview) return false;
+  /* ------------------------------------------- cache evaluasi + antrean klasifikasi */
+  function keyOfFen(fen) { return fen.split(' ').slice(0, 4).join(' '); }
+  function fenAt(n) { return n <= 0 ? game.startFen : game.moves[n - 1].fen; }
+  function keyAt(n) { return keyOfFen(fenAt(n)); }
+  function moveKeyAt(i, all) { return game.startFen + '|' + all.slice(0, i + 1).join(' '); }
+  function cpWhite(score, turn) { return reviewScore(score, turn); }
+  function isDeepRec(r) { return !!r && (r.deep || r.terminal || r.depth >= CLS.DEEP); }
+  function recOk(r) { return !!r && (r.terminal || r.depth >= CLS.MIN || r.done); }
 
-    // Proses semua ply yang belum memiliki hasil, bukan hanya langkah terakhir.
-    // Ini menjaga klasifikasi tetap lengkap saat pemain bergerak cepat atau membuka
-    // kembali posisi lama setelah beberapa pencarian Live Analysis terlewat.
-    var idx = -1, key = '';
-    for (var i = 0; i < game.index; i++) {
-      var candidateKey = game.startFen + '|' + game.uciMoves(i + 1).join(' ');
-      if (!moveGrades[i] || moveGrades[i].key !== candidateKey) {
-        idx = i; key = candidateKey; break;
-      }
-    }
-    if (idx < 0) return false;
+  // Posisi berakhir (skakmat/stalemate) tidak perlu mesin.
+  function ensureTerminal(n) {
+    var key = keyAt(n);
+    if (evalCache[key] || termChecked[key]) return;
+    termChecked[key] = true;
+    var p;
+    try { p = C.Position.fromFen(fenAt(n)); } catch (e) { return; }
+    if (p.legalMoves().length) return;
+    evalCache[key] = { depth: 99, terminal: true, best: null, pv: [], second: null, secondMove: null,
+      white: p.inCheck() ? (p.turn === 0 ? -30000 : 30000) : 0 };
+  }
+  function cacheRec(n) { ensureTerminal(n); return evalCache[keyAt(n)] || null; }
 
-    quickReview = { token: ++quickReviewSeq, index: idx, key: key, beforeWhite: null, secondWhite: null, afterWhite: null, best: null, pv: [] };
-    var before = game.positionAt(idx);
-    eng.search({ type: 'quick-before', quickIndex: idx, quickToken: quickReview.token, startFen: game.startFen, moves: game.uciMoves(idx),
-      pos: before, go: 'depth 10',
-      options: { MultiPV: 2, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false });
-    renderBoard();
-    return true;
+  function cacheMerge(key, rec) {
+    var old = evalCache[key];
+    if (!old) { evalCache[key] = rec; return true; }
+    if (old.terminal) return false;
+    var deeper = rec.depth > old.depth || (rec.depth === old.depth && old.second === null && rec.second !== null);
+    rec.done = !!(rec.done || old.done); rec.deep = !!(rec.deep || old.deep);
+    if (deeper || (rec.deep && !old.deep)) { evalCache[key] = rec; return true; }
+    old.done = rec.done; old.deep = rec.deep;
+    return false;
   }
 
-  function finishQuickMoveReview() {
-    if (!quickReview) return;
-    if (quickReview.beforeWhite === null || quickReview.afterWhite === null) {
-      var failed = quickReview; quickReview = null;
-      scheduleEngine(); refreshUi();
-      return;
+  // Salin hasil Live Analysis ke cache. Hanya saat baris 1 dan 2 berasal dari depth yang sama.
+  function liveToCache(job) {
+    var l1 = an.lines[1], l2 = an.lines[2];
+    if (!l1 || !l1.pv.length || l1.depth < CLS.MIN) return false;
+    var multi = !!l2 && l2.depth === l1.depth;
+    if (!multi && job.pos.legalMoves().length > 1) return false;
+    var rec = { depth: l1.depth, best: l1.pv[0], pv: l1.pv.slice(0, 12), white: reviewScore(l1.score, job.pos.turn),
+      second: multi ? reviewScore(l2.score, job.pos.turn) : null, secondMove: multi && l2.pv.length ? l2.pv[0] : null,
+      done: false, deep: false };
+    var changed = cacheMerge(job.key, rec);
+    if (changed) regradeKey(job.key);
+    return changed;
+  }
+
+  // Menilai ply ke-i dari dua rekaman cache. Hasil: [label, simbol, kelas, pending] + info.
+  function gradeFromRecs(i, a, b) {
+    var uci = game.moves[i].uci, before = C.Position.fromFen(fenAt(i));
+    var sg = before.turn === 0 ? 1 : -1, mB = a.white * sg, mA = b.white * sg, mS = a.second === null ? null : a.second * sg;
+    var isBest = uci === a.best;
+    if (isBest) mA = mB;                                              // satu pencarian yang sama -> konsisten
+    else if (a.secondMove === uci && a.second !== null) mA = mS;      // langkah = baris ke-2 dari pencarian yang sama
+    if (!isBest && wpOf(mA) >= wpOf(mB) - 0.3) isBest = true;          // setara terbaik (selisih kebisingan)
+    var solid = isDeepRec(a) && (isDeepRec(b) || isBest);
+    var res = gradeMove(before, uci, isBest, a.pv, mB, mA, mS, i, solid);
+    return { res: res, solid: solid };
+  }
+
+  function regradePly(i, all) {
+    var a = cacheRec(i), b = cacheRec(i + 1);
+    if (!a || !b || !recOk(a) || !recOk(b)) return false;
+    var key = moveKeyAt(i, all), old = moveGrades[i];
+    var sig = [a.depth, a.deep ? 1 : 0, a.second === null ? 0 : 1, a.best, b.depth, b.deep ? 1 : 0, b.white].join(',');
+    if (old && old.key === key && old.sig === sig) return false;     // tidak ada yang berubah
+    var g = gradeFromRecs(i, a, b);
+    moveGrades[i] = { sig: sig, key: key, label: g.res[0], symbol: g.res[1], cls: g.res[2], pending: !!g.res[3], verified: g.solid, best: a.best };
+    return !old || old.key !== key || old.cls !== g.res[2] || old.pending !== !!g.res[3];
+  }
+
+  var regradeQueued = false;
+  function regradeKey(key) {
+    if (!S.moveClassification) { scheduleLines(); return; }
+    var all = game.uciMoves(game.moves.length), prevChanged = false, any = false;
+    for (var i = 0; i < game.moves.length; i++) {
+      var hit = keyAt(i) === key || keyAt(i + 1) === key;
+      if (hit || prevChanged) { prevChanged = regradePly(i, all); any = any || prevChanged; } else prevChanged = false;
     }
-    var q = quickReview, before = game.positionAt(q.index), after = game.positionAt(q.index + 1);
-    var uci = game.uciMoves(q.index + 1)[q.index];
-    var result = classifyMove(before, after, uci, q.best, q.pv,
-      q.beforeWhite, q.afterWhite, q.secondWhite, q.index);
-    moveGrades[q.index] = { key: q.key, label: result[0], symbol: result[1], cls: result[2], best: q.best };
-    quickReview = null;
-    renderBoard(); renderMoves(); renderArrows();
-    // Lanjutkan antrean ply yang tertinggal sebelum mengembalikan mesin ke analisis utama.
-    if (startQuickMoveReview()) { refreshUi(); return; }
-    scheduleEngine();
+    if (any && !regradeQueued) {
+      regradeQueued = true;
+      raf(function () { regradeQueued = false; renderBoard(); renderMoves(); renderArrows(); });
+    }
+  }
+  function regradeAll() {
+    if (!S.moveClassification) return;
+    var all = game.uciMoves(game.moves.length);
+    for (var i = 0; i < game.moves.length; i++) regradePly(i, all);
+  }
+
+  function clsWanted() { return !!eng && engineReady && !review.active && !paused && (S.moveClassification !== false || S.arrowMode === 'alternative'); }
+
+  function mkClsTask(n, deep) {
+    return { key: keyAt(n), fen: fenAt(n), deep: deep, time: deep ? CLS.TIME_DEEP : (n >= game.index - 1 ? CLS.TIME_NEW : CLS.TIME_OLD) };
+  }
+  // Posisi berikutnya yang butuh pencarian. Terbaru dulu; verifikasi dalam hanya untuk kandidat penting.
+  function nextClsTask() {
+    if (!clsWanted() || game.index < 1) return null;
+    var n = game.index, full = S.moveClassification !== false, lo = full ? 0 : n - 1, i, p;
+    for (i = n - 1; i >= lo; i--) {
+      for (var k = 1; k >= 0; k--) {
+        if (!full && k === 1) continue;
+        p = i + k;
+        var r = cacheRec(p);
+        if (r && recOk(r)) continue;
+        if ((clsAttempts[keyAt(p) + 'S'] || 0) >= 2) continue;
+        return mkClsTask(p, false);
+      }
+    }
+    if (!full) return null;
+    for (i = n - 1; i >= 0; i--) {
+      var g = moveGrades[i];
+      if (!g || g.verified) continue;
+      var important = g.pending || g.cls === 'brilliant' || g.cls === 'great' ||
+        (i >= n - CLS.VERIFY_RECENT && (g.cls === 'mistake' || g.cls === 'blunder' || g.cls === 'miss'));
+      if (!important) continue;
+      for (var q = 0; q <= 1; q++) {
+        p = i + q;
+        var rr = cacheRec(p);
+        if (!rr || isDeepRec(rr)) continue;
+        if ((clsAttempts[keyAt(p) + 'D'] || 0) >= 2) continue;
+        return mkClsTask(p, true);
+      }
+    }
+    return null;
+  }
+
+  function liveSettled() {
+    return !!an.job && an.key === keyAt(game.index) && (an.depth >= CLS.LIVE_READY || an.done);
+  }
+  // Berapa ms lagi pencarian klasifikasi boleh memakai mesin. 0 = boleh sekarang, Infinity = Live belum matang.
+  function liveWait() {
+    if (!analyzing || game.status()) return 0;
+    if (!liveSettled()) return Infinity;
+    return Math.max(0, lastClsEnd + CLS.SLICE - Date.now());
+  }
+
+  function makeClsJob(t) {
+    var turn = 0;
+    try { turn = C.Position.fromFen(t.fen).turn; } catch (e) { /* abaikan */ }
+    return { type: 'cls', key: t.key, deep: t.deep, startFen: t.fen, moves: [], turn: turn, lines: {},
+      go: 'depth ' + (t.deep ? CLS.DEEP : CLS.DEPTH) + ' movetime ' + t.time,
+      options: { MultiPV: 2, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
+  }
+
+  function clsStore(job, completed) {
+    var l1 = job.lines[1], l2 = job.lines[2];
+    var tag = job.key + (job.deep ? 'D' : 'S');
+    if (completed) clsAttempts[tag] = (clsAttempts[tag] || 0) + 1;
+    if (!l1 || !l1.pv.length) return;
+    if (!completed && l1.depth < CLS.MIN) return;
+    var multi = !!l2 && l2.pv.length && Math.abs(l2.depth - l1.depth) <= 1;
+    var rec = { depth: l1.depth, best: l1.pv[0], pv: l1.pv.slice(0, 12), white: l1.white,
+      second: multi ? l2.white : null, secondMove: multi ? l2.pv[0] : null, done: !!completed, deep: !!(completed && job.deep) };
+    if (cacheMerge(job.key, rec)) regradeKey(job.key);
+  }
+
+  // Dipanggil dari scheduleEngine/onInfo: mulai pencarian klasifikasi bila Live Analysis sudah memberi giliran.
+  function clsKick() {
+    if (clsTimer) { clearTimeout(clsTimer); clsTimer = 0; }
+    if (!clsWanted() || review.active) return;
+    if (eng.state === 'searching' && eng.cur && eng.cur.type === 'cls') return;
+    if (!game.status() && S.play.on && game.index === game.moves.length && game.pos.turn === (S.play.color === 'w' ? 1 : 0)) return;
+    var t = nextClsTask();
+    if (!t) return;
+    var wait = liveWait();
+    if (wait === Infinity) return;                     // onInfo akan memanggil lagi saat Live matang
+    if (wait > 0) { clsTimer = setTimeout(clsKick, wait + 20); return; }
+    eng.search(makeClsJob(t));
     refreshUi();
   }
 
@@ -693,7 +867,7 @@
   function startReview() {
     if (!engineReady || !game.moves.length) { toast('Mainkan langkah atau impor PGN terlebih dahulu'); return; }
     if (review.active) { review.active = false; eng.stop(); renderReview(); scheduleEngine(); return; }
-    quickReview = null; quickReviewSeq++; pendingLiveGrade = null;
+    if (clsTimer) { clearTimeout(clsTimer); clsTimer = 0; }
     review = { active: true, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [],
       moves: game.uciMoves(game.moves.length), fen: game.startFen,
       depth: clamp(Number(S.reviewDepth) || 14, 8, 30) };
@@ -747,24 +921,24 @@
       if (info.depth !== undefined) { review.depthNow = info.depth; renderReview(); }
       return;
     }
-    if (job.type === 'quick-before' && quickReview && job.quickToken === quickReview.token && job.quickIndex === quickReview.index) {
-      if (info.score && !info.score.bound) {
-        var qscore = reviewScore(info.score, job.pos.turn);
-        if ((info.multipv || 1) === 1) quickReview.beforeWhite = qscore;
-        else if ((info.multipv || 1) === 2) quickReview.secondWhite = qscore;
+    if (job.type === 'cls') {
+      if (info.score && !info.score.bound && info.depth !== undefined) {
+        var cm = info.multipv || 1;
+        job.lines[cm] = { depth: info.depth, white: reviewScore(info.score, job.turn), pv: info.pv ? info.pv.slice() : [] };
       }
-      if ((info.multipv || 1) === 1 && info.pv && info.pv.length) quickReview.pv = info.pv.slice();
-      return;
-    }
-    if (job.type === 'quick-after' && quickReview && job.quickToken === quickReview.token && job.quickIndex === quickReview.index) {
-      if (info.score && !info.score.bound) quickReview.afterWhite = reviewScore(info.score, job.pos.turn);
       return;
     }
     if (job.type !== 'analyze') return;
-    if (an.job !== job) { an = freshAn(); an.job = job; }
+    if (an.job !== job) {
+      // Job baru untuk posisi yang sama (mis. setelah giliran klasifikasi): pertahankan hasil terbaik di layar.
+      var keep = an.key === job.key && an.depth > 0;
+      if (!keep) an = freshAn();
+      an.job = job; an.key = job.key; an.done = false; job.keepBest = keep;
+    }
     if (info.depth !== undefined && info.score) {
       if (info.score.bound) return;                    // hanya hasil final per depth
       var mpv = info.multipv || 1, sign = job.pos.turn === 0 ? 1 : -1;
+      if (job.keepBest && an.lines[mpv] && info.depth < an.lines[mpv].depth) return;   // jangan mundur ke depth rendah
       var sc = { type: info.score.type, value: info.score.value, white: info.score.value * sign };
       var wdl = info.wdl ? (sign === 1 ? info.wdl : [info.wdl[2], info.wdl[1], info.wdl[0]]) : null;
       var pv = info.pv || [];
@@ -773,19 +947,10 @@
         an.depth = info.depth; an.seldepth = info.seldepth || an.seldepth;
         an.nps = info.nps || an.nps; an.nodes = info.nodes || an.nodes; an.time = info.time || an.time; an.hashfull = info.hashfull || 0;
       }
-      if (S.moveClassification && pendingLiveGrade && info.depth >= 10 && mpv === 1) {
-        var liveKey = game.startFen + '|' + game.uciMoves(game.index).join(' ');
-        if (pendingLiveGrade.key === liveKey && pendingLiveGrade.beforeWhite !== null) {
-          var liveBefore = game.positionAt(game.index - 1), liveAfter = game.pos;
-          var liveResult = classifyMove(liveBefore, liveAfter, pendingLiveGrade.uci, pendingLiveGrade.best,
-            pendingLiveGrade.pv, pendingLiveGrade.beforeWhite, reviewScore(info.score, job.pos.turn), pendingLiveGrade.secondWhite, game.index - 1);
-          moveGrades[game.index - 1] = { key: liveKey, label: liveResult[0], symbol: liveResult[1], cls: liveResult[2], best: pendingLiveGrade.best };
-          pendingLiveGrade = null; renderBoard(); renderMoves(); renderArrows();
-          // Setelah langkah terbaru dinilai, kejar juga klasifikasi ply sebelumnya
-          // yang mungkin terlewat ketika Live Analysis sedang sibuk.
-          startQuickMoveReview();
-        }
-      }
+      // Salin ke cache evaluasi (dasar klasifikasi), lalu beri kesempatan antrean klasifikasi
+      // begitu Live Analysis posisi ini sudah matang.
+      liveToCache(job);
+      if (!job.readyFired && an.depth >= CLS.LIVE_READY) { job.readyFired = true; clsKick(); }
       scheduleLines();
     }
   }
@@ -867,6 +1032,7 @@
 
   function makeAnalyzeJob() {
     var j = jobBase('analyze');
+    j.key = keyAt(game.index);
     j.go = goString(S.limitMode, S.limitDepth, S.limitTime);
     j.options = { MultiPV: Math.max(S.multipv, S.moveClassification ? 2 : 1, S.arrowMode === 'alternative' ? 2 : 1), UCI_LimitStrength: 'false', 'Skill Level': 20 };
     return j;
@@ -890,26 +1056,49 @@
     try { if (A && A.setKeepAwake) A.setKeepAwake(on); } catch (e) { /* abaikan */ }
   }
 
+  // Pemilih tunggal "apa yang dikerjakan mesin sekarang". Urutan prioritas:
+  //   1. Review seluruh permainan   2. Giliran mesin (main lawan)   3. Live Analysis posisi aktif
+  //   4. Antrean klasifikasi - hanya bila Live Analysis sudah matang dan jeda CLS.SLICE terlewati
+  //      (atau Live Analysis tidak aktif). Klasifikasi TIDAK PERNAH menggantikan Live Analysis yang belum matang.
   function scheduleEngine() {
     keepAwake();
+    if (clsTimer) { clearTimeout(clsTimer); clsTimer = 0; }
     if (!eng || !engineReady) return;
     if (paused) { eng.stop(); refreshUi(); return; }
     if (review.active) { eng.search(reviewJob(review.index)); return; }
-    if (game.status()) { eng.stop(); refreshUi(); return; }
-    var engineTurn = S.play.on && game.index === game.moves.length && game.pos.turn === (S.play.color === 'w' ? 1 : 0);
-    if (engineTurn) eng.search(makePlayJob());
-    else if (analyzing) eng.search(makeAnalyzeJob());
-    else eng.stop();
+    var over = !!game.status();
+    var engineTurn = !over && S.play.on && game.index === game.moves.length && game.pos.turn === (S.play.color === 'w' ? 1 : 0);
+    if (engineTurn) { eng.search(makePlayJob()); refreshUi(); return; }
+    var task = nextClsTask(), wait = task ? liveWait() : Infinity;
+    if (task && wait === 0) eng.search(makeClsJob(task));
+    else if (analyzing && !over) {
+      eng.search(makeAnalyzeJob());
+      if (task && wait !== Infinity) clsTimer = setTimeout(clsKick, wait + 20);
+    } else eng.stop();
     refreshUi();
   }
 
   function refreshUi() { refreshChip(); renderStatus(); scheduleLines(); }
 
   function onBestMove(job, mv, ponder, cancelled) {
+    if (job.type === 'cls') {
+      clsStore(job, !cancelled);
+      lastClsEnd = Date.now();
+      if (cancelled) refreshUi(); else scheduleEngine();   // dibatalkan = job lain sudah menunggu giliran
+      return;
+    }
     if (cancelled) { refreshUi(); return; }
     if (job.type === 'review') {
       if (!review.active) return;
       review.best[job.reviewIndex] = mv;
+      (function () {
+        var ri = job.reviewIndex, sc = review.scores[ri], pvr = review.pv && review.pv[ri];
+        if (Number.isFinite(sc) && pvr && pvr.length) {
+          var d = review.depth || 14, sw = review.secondScores && review.secondScores[ri];
+          cacheMerge(keyAt(ri), { depth: d, best: mv, pv: pvr.slice(0, 12), white: sc,
+            second: Number.isFinite(sw) ? sw : null, secondMove: null, done: true, deep: d >= CLS.DEEP });
+        }
+      })();
       review.index = job.reviewIndex + 1;
       var n = job.reviewIndex - 1;
       if (n >= 0) {
@@ -921,19 +1110,6 @@
       renderReview();
       return;
     }
-    if (job.type === 'quick-before') {
-      if (!quickReview || job.quickToken !== quickReview.token || job.quickIndex !== quickReview.index) return;
-      quickReview.best = mv;
-      var afterPos = game.positionAt(quickReview.index + 1);
-      eng.search({ type: 'quick-after', quickIndex: quickReview.index, quickToken: quickReview.token, startFen: game.startFen,
-        moves: game.uciMoves(quickReview.index + 1), pos: afterPos, go: 'depth 10',
-        options: { MultiPV: 1, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false });
-      return;
-    }
-    if (job.type === 'quick-after') {
-      if (quickReview && job.quickToken === quickReview.token && job.quickIndex === quickReview.index) finishQuickMoveReview();
-      return;
-    }
     if (job.type === 'play') {
       var stale = job.moves.length !== game.index || game.index !== game.moves.length;
       if (!stale && mv && mv !== '(none)') {
@@ -943,38 +1119,27 @@
     } else if (job.type === 'analyze') {
       if (an.job === job) an.done = true;
       scheduleLines();
-      // Live Analysis harus terus berjalan, termasuk bila batas depth/waktu
-      // membuat Stockfish mengirim bestmove secara normal.
-      if (analyzing && !paused && !review.active && !game.status()) {
-        an = freshAn();
-        scheduleEngine();
-      }
+      // Batas depth/waktu tercapai: hasil dan panah tetap ditampilkan (tidak diulang tanpa henti).
+      // Antrean klasifikasi boleh memakai mesin sekarang; tombol Live Analysis memulai ulang bila perlu.
+      clsKick();
     }
     refreshUi();
   }
 
   function afterChange() {
-    var wasAnalyzing = analyzing;
-    var previousMoves = game.index > 0 ? game.uciMoves(game.index - 1) : [];
-    if (wasAnalyzing && S.moveClassification && an.job && an.job.type === 'analyze' &&
-        an.depth >= 8 && an.job.startFen === game.startFen && an.job.moves.join(' ') === previousMoves.join(' ') && an.lines[1] && an.lines[1].pv && an.lines[1].pv.length) {
-      pendingLiveGrade = { key: game.startFen + '|' + game.uciMoves(game.index).join(' '), uci: game.uciMoves(game.index)[game.index - 1],
-        beforeWhite: an.lines[1].score.white, secondWhite: an.lines[2] ? an.lines[2].score.white : null,
-        best: an.lines[1].pv[0], pv: an.lines[1].pv.slice() };
-    } else pendingLiveGrade = null;
-    if (quickReview && quickReview.key !== (game.startFen + '|' + game.uciMoves(game.index).join(' '))) { quickReview = null; quickReviewSeq++; }
     if (review.active) { review.active = false; if (eng) eng.stop(); }
     if (review.done && (review.fen !== game.startFen || review.moves.join(' ') !== game.uciMoves(game.moves.length).join(' '))) {
-      review = { active: false, done: false, index: 0, scores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
+      review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
     }
     selected = -1; selMoves = [];
     saveGame();
     an = freshAn();
+    // Nilai yang sudah ada di cache (mis. dari Live Analysis posisi sebelumnya) langsung dipakai.
+    regradeAll();
     renderBoard(); renderMoves(); renderStatus(); renderLines(); renderArrows();
+    // Live Analysis posisi baru selalu dijadwalkan lebih dulu. Antrean klasifikasi baru boleh jalan
+    // setelah Live Analysis matang (lihat scheduleEngine/clsKick) - tidak pernah menggantikannya.
     scheduleEngine();
-    // Saat analisis utama aktif, klasifikasi dihitung dari hasil pencarian posisi
-    // sebelum dan sesudah langkah; jangan mengganti job utama dengan quick-review.
-    if (!pendingLiveGrade && game.index > 0) startQuickMoveReview();
   }
 
   /* ----------------------------------------------------------- navigasi */
@@ -998,12 +1163,9 @@
     else analyzing = !analyzing;
     S.liveAnalysis = analyzing;
     saveSettings();
-    if (quickReview) { quickReview = null; quickReviewSeq++; }
     if (analyzing) an = freshAn();
     scheduleEngine();
     renderLines();
-    if (analyzing && S.moveClassification && game.index > 0 && game.index === game.moves.length)
-      startQuickMoveReview();
   };
 
   $('#bReview').onclick = startReview;
@@ -1016,8 +1178,8 @@
 
     // Buang seluruh hasil dari permainan sebelumnya agar tidak ada badge,
     // klasifikasi, atau laporan lama yang terbawa ke papan baru.
-    quickReview = null; quickReviewSeq++; pendingLiveGrade = null;
-    moveGrades = Object.create(null);
+    moveGrades = Object.create(null); evalCache = Object.create(null); clsAttempts = Object.create(null); termChecked = Object.create(null);
+    if (clsTimer) { clearTimeout(clsTimer); clsTimer = 0; }
     review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
     reviewPlayers = { white: 'Putih', black: 'Hitam' };
     an = freshAn();
@@ -1076,9 +1238,11 @@
     else cb('');
   }
 
+  // Papan Baru = setelan awal INSTAN. Catatan: WebView Android tanpa WebChromeClient membuat
+  // window.confirm() selalu mengembalikan false tanpa menampilkan dialog, sehingga tombol ini dulu
+  // tidak berbuat apa-apa bila sudah ada langkah. Karena itu tidak memakai confirm lagi.
   $('#bNew').onclick = function () {
-    if (game.moves.length && !window.confirm('Mulai papan baru? Permainan saat ini akan dihapus.')) return;
-    newGame();
+    if (newGame()) toast('Papan baru: kembali ke posisi awal');
   };
   $('#bTakeback').onclick = function () {
     if (!game.moves.length) return;
@@ -1253,10 +1417,10 @@
     root.appendChild(sN);
 
     var sV = section('Tampilan');
-    sV.appendChild(field('Move Classification', 'Otomatis menilai setiap langkah · depth 18–22, MultiPV 2', mkSwitch(S.moveClassification !== false, function (v) {
+    sV.appendChild(field('Move Classification', 'Otomatis menilai setiap langkah · depth 16 (maks 3 dtk/posisi), Brilliant/Great/Blunder diverifikasi depth 20, MultiPV 2', mkSwitch(S.moveClassification !== false, function (v) {
       S.moveClassification = v; saveSettings();
-      if (!v) { quickReview = null; quickReviewSeq++; if (eng) eng.stop(); if (analyzing) scheduleEngine(); }
-      else if (game.index > 0 && game.index === game.moves.length) startQuickMoveReview();
+      if (v) regradeAll();
+      scheduleEngine();
       renderBoard();
     })));
     sV.appendChild(field('Panah langkah', null, mkSwitch(S.arrows, function (v) { S.arrows = v; saveSettings(); renderArrows(); })));
@@ -1312,15 +1476,29 @@
     engineReady = false;
     eng.loadNet(r.path, function () {
       engineReady = true;
+      evalCache = Object.create(null); clsAttempts = Object.create(null); moveGrades = Object.create(null);   // jaringan lain = evaluasi lain
       A.netOk();
       refreshNets(); renderEngineSettings();
       toast('Jaringan aktif: ' + name);
       scheduleEngine(); refreshUi();
     });
   }
+  // Dialog konfirmasi di dalam halaman (window.confirm tidak berfungsi di WebView ini).
+  function askConfirm(msg, onYes) {
+    var ov = h('div'), box = h('div'), row = h('div');
+    ov.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:24px';
+    box.style.cssText = 'background:#23262e;color:#fff;border-radius:14px;padding:18px;max-width:340px;width:100%;font-size:15px;line-height:1.4';
+    row.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;margin-top:16px';
+    box.appendChild(h('div', '', msg));
+    function close() { if (ov.parentNode) ov.parentNode.removeChild(ov); }
+    var no = h('button', '', 'Batal'), yes = h('button', 'primary', 'Hapus');
+    no.onclick = close; yes.onclick = function () { close(); onYes(); };
+    row.appendChild(no); row.appendChild(yes); box.appendChild(row); ov.appendChild(box);
+    ov.onclick = function (e) { if (e.target === ov) close(); };
+    document.body.appendChild(ov);
+  }
   function deleteNet(name) {
-    if (!window.confirm('Hapus ' + name + '?')) return;
-    A.deleteNet(name); refreshNets(); renderEngineSettings();
+    askConfirm('Hapus ' + name + '?', function () { A.deleteNet(name); refreshNets(); renderEngineSettings(); });
   }
   window.onNetImported = function (res) {
     if (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) { res = {}; } }
@@ -1368,7 +1546,6 @@
         applyEngineOptions();
         refreshUi(); renderEngineSettings();
         scheduleEngine();
-        if (game.index > 0 && game.index === game.moves.length) startQuickMoveReview();
       }
     });
   }
@@ -1397,6 +1574,10 @@
   };
   window.onAppPause = function () { paused = true; if (eng && engineReady) eng.stop(); keepAwake(); };
   window.onAppResume = function () { paused = false; scheduleEngine(); };
+
+  // Pintu uji (hanya aktif bila halaman menyetel window.__AXTEST = {} sebelum memuat skrip).
+  if (window.__AXTEST) window.__AXTEST = { gradeMove: gradeMove, wpOf: wpOf, isSacrifice: isSacrifice, game: function () { return game; },
+    cache: function () { return evalCache; }, grades: function () { return moveGrades; }, CLS: CLS };
 
   /* --------------------------------------------------------------- mulai */
   layoutBoard();
