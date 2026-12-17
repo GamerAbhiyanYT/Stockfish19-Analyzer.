@@ -340,7 +340,8 @@
       u = g && g.best; color = ARROW_COLORS[2];
     } else {
       // Top Lanjutan: langkah terbaik engine untuk posisi sekarang (bukan langkah yang dimainkan).
-      if (!an.job || an.job.cancelled) return;
+      // Gunakan PV terbaik yang sudah tersedia meskipun pencarian baru saja selesai.
+      // Job yang selesai tidak membuat suggestion arrow menjadi hilang.
       var ln = an.lines[1]; u = ln && ln.pv && ln.pv[0];
     }
     if (!u || u.length < 4) return;
@@ -555,16 +556,28 @@
       label:c[0], symbol:c[1], cls:c[2], best:review.best[index] };
   }
   function startQuickMoveReview() {
-    if ((!S.moveClassification && S.arrowMode !== 'alternative') || !engineReady || !eng || review.active || game.index < 1) return;
-    var idx = game.index - 1, key = game.startFen + '|' + game.uciMoves(game.index).join(' ');
-    if (moveGrades[idx] && moveGrades[idx].key === key) return;
-    if (quickReview) return;
+    if ((!S.moveClassification && S.arrowMode !== 'alternative') || !engineReady || !eng || review.active || game.index < 1) return false;
+    if (quickReview) return false;
+
+    // Proses semua ply yang belum memiliki hasil, bukan hanya langkah terakhir.
+    // Ini menjaga klasifikasi tetap lengkap saat pemain bergerak cepat atau membuka
+    // kembali posisi lama setelah beberapa pencarian Live Analysis terlewat.
+    var idx = -1, key = '';
+    for (var i = 0; i < game.index; i++) {
+      var candidateKey = game.startFen + '|' + game.uciMoves(i + 1).join(' ');
+      if (!moveGrades[i] || moveGrades[i].key !== candidateKey) {
+        idx = i; key = candidateKey; break;
+      }
+    }
+    if (idx < 0) return false;
+
     quickReview = { token: ++quickReviewSeq, index: idx, key: key, beforeWhite: null, secondWhite: null, afterWhite: null, best: null, pv: [] };
     var before = game.positionAt(idx);
     eng.search({ type: 'quick-before', quickIndex: idx, quickToken: quickReview.token, startFen: game.startFen, moves: game.uciMoves(idx),
       pos: before, go: 'depth 10',
       options: { MultiPV: 2, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false });
     renderBoard();
+    return true;
   }
 
   function finishQuickMoveReview() {
@@ -581,6 +594,8 @@
     moveGrades[q.index] = { key: q.key, label: result[0], symbol: result[1], cls: result[2], best: q.best };
     quickReview = null;
     renderBoard(); renderMoves(); renderArrows();
+    // Lanjutkan antrean ply yang tertinggal sebelum mengembalikan mesin ke analisis utama.
+    if (startQuickMoveReview()) { refreshUi(); return; }
     scheduleEngine();
     refreshUi();
   }
@@ -766,6 +781,9 @@
             pendingLiveGrade.pv, pendingLiveGrade.beforeWhite, reviewScore(info.score, job.pos.turn), pendingLiveGrade.secondWhite, game.index - 1);
           moveGrades[game.index - 1] = { key: liveKey, label: liveResult[0], symbol: liveResult[1], cls: liveResult[2], best: pendingLiveGrade.best };
           pendingLiveGrade = null; renderBoard(); renderMoves(); renderArrows();
+          // Setelah langkah terbaru dinilai, kejar juga klasifikasi ply sebelumnya
+          // yang mungkin terlewat ketika Live Analysis sedang sibuk.
+          startQuickMoveReview();
         }
       }
       scheduleLines();
