@@ -964,14 +964,17 @@
   $('#bFlip').onclick = function () { S.flip = !S.flip; saveSettings(); layoutBoard(); renderBoard(); renderLines(); renderArrows(); };
 
   $('#bAnalyze').onclick = function () {
-    if (!engineReady) return;
-    // Tombol ini khusus Live Analysis. Ulasan semua langkah tetap di tombol bReview.
+    if (!engineReady) { toast('Engine Stockfish belum siap. Tunggu sampai engine selesai dimuat.'); return; }
+    // Jika pencarian sebelumnya sudah selesai tetapi status masih Aktif,
+    // tombol memulai ulang analisis, bukan justru mematikannya.
+    var stalled = analyzing && (!an.job || an.done);
     if (review.active) {
       review.active = false;
       if (eng) eng.stop();
       renderReview();
     }
-    analyzing = !analyzing;
+    if (stalled) { analyzing = true; an = freshAn(); }
+    else analyzing = !analyzing;
     S.liveAnalysis = analyzing;
     saveSettings();
     if (quickReview) { quickReview = null; quickReviewSeq++; }
