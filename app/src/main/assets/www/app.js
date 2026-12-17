@@ -560,10 +560,9 @@
     if (moveGrades[idx] && moveGrades[idx].key === key) return;
     if (quickReview) return;
     quickReview = { token: ++quickReviewSeq, index: idx, key: key, beforeWhite: null, secondWhite: null, afterWhite: null, best: null, pv: [], resumeAnalyze: analyzing };
-    if (analyzing) analyzing = false;
     var before = game.positionAt(idx);
     eng.search({ type: 'quick-before', quickIndex: idx, quickToken: quickReview.token, startFen: game.startFen, moves: game.uciMoves(idx),
-      pos: before, go: 'depth ' + Math.min(22, Math.max(18, Number(S.reviewDepth) || 22)),
+      pos: before, go: 'depth 10',
       options: { MultiPV: 2, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false });
     renderBoard();
   }
@@ -572,7 +571,6 @@
     if (!quickReview) return;
     if (quickReview.beforeWhite === null || quickReview.afterWhite === null) {
       var failed = quickReview; quickReview = null;
-      if (failed.resumeAnalyze) analyzing = true;
       scheduleEngine(); refreshUi();
       return;
     }
@@ -583,7 +581,6 @@
     moveGrades[q.index] = { key: q.key, label: result[0], symbol: result[1], cls: result[2], best: q.best };
     quickReview = null;
     renderBoard(); renderMoves(); renderArrows();
-    if (q.resumeAnalyze) analyzing = true;
     scheduleEngine();
     refreshUi();
   }
@@ -593,7 +590,7 @@
     for (var i = 0; i < review.moves.length; i++) review.rows.push(reviewRowFor(i));
     renderReview(); renderBoard(); renderMoves(); renderArrows();
     toast('Analisis ' + review.rows.length + ' langkah selesai');
-    if (review.resume) { analyzing = true; scheduleEngine(); }
+    scheduleEngine();
   }
   function renderReviewReport(box) {
     var report = h('section', 'review-report');
@@ -681,9 +678,8 @@
   function startReview() {
     if (!engineReady || !game.moves.length) { toast('Mainkan langkah atau impor PGN terlebih dahulu'); return; }
     if (review.active) { review.active = false; eng.stop(); renderReview(); return; }
-    var resume = analyzing;
-    analyzing = false; quickReview = null; quickReviewSeq++; pendingLiveGrade = null;
-    review = { resume: resume, active: true, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [],
+    quickReview = null; quickReviewSeq++; pendingLiveGrade = null;
+    review = { active: true, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [],
       moves: game.uciMoves(game.moves.length), fen: game.startFen,
       depth: clamp(Number(S.reviewDepth) || 14, 8, 30) };
     eng.search(reviewJob(0));
@@ -762,7 +758,7 @@
         an.depth = info.depth; an.seldepth = info.seldepth || an.seldepth;
         an.nps = info.nps || an.nps; an.nodes = info.nodes || an.nodes; an.time = info.time || an.time; an.hashfull = info.hashfull || 0;
       }
-      if (S.moveClassification && pendingLiveGrade && info.depth >= 18 && mpv === 1) {
+      if (S.moveClassification && pendingLiveGrade && info.depth >= 10 && mpv === 1) {
         var liveKey = game.startFen + '|' + game.uciMoves(game.index).join(' ');
         if (pendingLiveGrade.key === liveKey && pendingLiveGrade.beforeWhite !== null) {
           var liveBefore = game.positionAt(game.index - 1), liveAfter = game.pos;
@@ -912,7 +908,7 @@
       quickReview.best = mv;
       var afterPos = game.positionAt(quickReview.index + 1);
       eng.search({ type: 'quick-after', quickIndex: quickReview.index, quickToken: quickReview.token, startFen: game.startFen,
-        moves: game.uciMoves(quickReview.index + 1), pos: afterPos, go: 'depth ' + Math.min(22, Math.max(18, Number(S.reviewDepth) || 22)),
+        moves: game.uciMoves(quickReview.index + 1), pos: afterPos, go: 'depth 10',
         options: { MultiPV: 1, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false });
       return;
     }
@@ -927,7 +923,14 @@
         if (m) { playMove(m); return; }
       }
     } else if (job.type === 'analyze') {
-      an.done = true; scheduleLines();
+      if (an.job === job) an.done = true;
+      scheduleLines();
+      // Live Analysis harus terus berjalan, termasuk bila batas depth/waktu
+      // membuat Stockfish mengirim bestmove secara normal.
+      if (analyzing && !paused && !review.active && !game.status()) {
+        an = freshAn();
+        scheduleEngine();
+      }
     }
     refreshUi();
   }
@@ -936,7 +939,7 @@
     var wasAnalyzing = analyzing;
     var previousMoves = game.index > 0 ? game.uciMoves(game.index - 1) : [];
     if (wasAnalyzing && S.moveClassification && an.job && an.job.type === 'analyze' &&
-        an.depth >= 16 && an.job.startFen === game.startFen && an.job.moves.join(' ') === previousMoves.join(' ') && an.lines[1] && an.lines[1].pv && an.lines[1].pv.length) {
+        an.depth >= 8 && an.job.startFen === game.startFen && an.job.moves.join(' ') === previousMoves.join(' ') && an.lines[1] && an.lines[1].pv && an.lines[1].pv.length) {
       pendingLiveGrade = { key: game.startFen + '|' + game.uciMoves(game.index).join(' '), uci: game.uciMoves(game.index)[game.index - 1],
         beforeWhite: an.lines[1].score.white, secondWhite: an.lines[2] ? an.lines[2].score.white : null,
         best: an.lines[1].pv[0], pv: an.lines[1].pv.slice() };
@@ -1217,7 +1220,7 @@
     });
     if (!nets.length) sN.appendChild(h('div', 'small muted', A ? 'Belum ada jaringan.' : 'Hanya tersedia di aplikasi Android.'));
     var imp = h('button', '', 'Impor berkas .nnue…'); imp.style.margin = '10px 0 12px'; imp.disabled = !A;
-    imp.onclick = function () { if (analyzing) { analyzing = false; scheduleEngine(); } A.importNet(); };
+    imp.onclick = function () { A.importNet(); };
     sN.appendChild(imp);
     sN.appendChild(h('div', 'small muted', 'Hanya jaringan yang cocok dengan Stockfish 19 yang bisa dipakai. Jaringan yang tidak cocok akan membuat mesin berhenti; aplikasi lalu kembali ke jaringan bawaan saat dibuka ulang.'));
     sN.lastChild.style.padding = '0 0 10px';
@@ -1281,7 +1284,6 @@
     if (!r || !r.path) { toast('Jaringan tidak ditemukan'); return; }
     toast('Memuat jaringan…', 4000);
     var wasAnalyzing = analyzing;
-    analyzing = false;
     engineReady = false;
     eng.loadNet(r.path, function () {
       engineReady = true;
