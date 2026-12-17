@@ -49,7 +49,7 @@
 
   var DEF = {
     multipv: 1, threads: Math.max(1, cores), hash: 256,
-    limitMode: 'inf', limitDepth: 99, limitTime: 3600, reviewDepth: 30,
+    limitMode: 'inf', limitDepth: 99, limitTime: 3600, reviewDepth: 18,
     play: { on: false, color: 'w', limitStrength: true, elo: 1500, skill: 10, mode: 'time', time: 1000, depth: 10 },
     opts: {}, flip: false, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', moveClassification: true, liveAnalysis: true, hideBrilliant: false, hideGreat: false, hideBook: false
   };
@@ -59,7 +59,7 @@
     if (saved.play) for (k in saved.play) s.play[k] = saved.play[k];
     if (saved.opts) s.opts = saved.opts;
     s.threads = clamp(Number(s.threads) || 1, 1, cores);
-    s.reviewDepth = clamp(Number(s.reviewDepth) || 14, 8, 30);
+    s.reviewDepth = clamp(Number(s.reviewDepth) || 18, 8, 30);
     s.multipv = clamp(Number(s.multipv) || 1, 1, 20);
     return s;
   })();
@@ -202,9 +202,13 @@
 
   // Penilaian untuk ply ke-i (0-based): hasil penilaian cepat lebih diutamakan daripada review penuh.
   function gradeFor(i) {
+    var allMoves = game.uciMoves(game.moves.length);
+    var reviewMatches = review && review.done && review.fen === game.startFen &&
+      review.moves.length === allMoves.length && review.moves.every(function (m, n) { return m === allMoves[n]; });
+    // Setelah Review selesai, gunakan hasil Review sebagai sumber tunggal untuk papan dan daftar langkah.
+    if (reviewMatches && review.rows && review.rows[i] && review.moves[i] === game.uciMoves(i + 1)[i]) return review.rows[i];
     var key = game.startFen + '|' + game.uciMoves(i + 1).join(' '), q = moveGrades[i];
     if (q && q.key === key) return q;
-    if (review && review.rows && review.rows[i] && review.moves[i] === game.uciMoves(i + 1)[i]) return review.rows[i];
     return null;
   }
   function gradeHidden(g) {
@@ -873,7 +877,7 @@
     if (clsTimer) { clearTimeout(clsTimer); clsTimer = 0; }
     review = { active: true, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [],
       moves: game.uciMoves(game.moves.length), fen: game.startFen,
-      depth: clamp(Number(S.reviewDepth) || 14, 8, 30) };
+      depth: clamp(Number(S.reviewDepth) || 18, 8, 30) };
     eng.search(reviewJob(0));
     keepAwake();
     renderReview();
@@ -1150,8 +1154,8 @@
     }
     var o = openingAt(game.index);
     el.style.display = o ? '' : 'none';
-    el.textContent = o ? '📖 ' + o.eco + ' · ' + o.name : '';
-    if (o && announce && o.name !== lastOpeningName) toast('Pembukaan: ' + o.name + ' (' + o.eco + ')', 3400);
+    el.textContent = o ? o.name : '';
+    if (o && announce && o.name !== lastOpeningName) toast(o.name, 3400);
     lastOpeningName = o ? o.name : '';
   }
 
