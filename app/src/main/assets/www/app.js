@@ -36,6 +36,14 @@
   };
 
   var toastTimer = null;
+  var pendingMoveAnimation = null, soundPool = Object.create(null);
+  function playSound(name) { if (S.soundEnabled === false) return; try { var a=soundPool[name]; if(!a){a=new Audio('sounds/default/'+name+'.mp3');soundPool[name]=a;} a.currentTime=0; var p=a.play(); if(p&&p.catch)p.catch(function(){}); } catch(e){} }
+  function animatePendingMove() { var m=pendingMoveAnimation; pendingMoveAnimation=null; if(!m)return; var to=sqEls[m.to], target=to&&to.querySelector('.pc'); if(!to)return; var tr=to.getBoundingClientRect(), fr=m.fromRect;
+    if(m.captured){var gone=document.createElement('i');gone.className='pc captured-anim';gone.style.left=tr.left+'px';gone.style.top=tr.top+'px';gone.style.width=tr.width+'px';gone.style.height=tr.height+'px';gone.textContent=m.capturedGlyph;document.body.appendChild(gone);setTimeout(function(){gone.remove();},260);}
+    var mover=document.createElement('i');mover.className='pc moving-anim';mover.style.left=fr.left+'px';mover.style.top=fr.top+'px';mover.style.width=fr.width+'px';mover.style.height=fr.height+'px';mover.style.backgroundImage=m.background||'';mover.style.backgroundSize='600% 200%';mover.style.backgroundPosition=m.position||'';mover.textContent=m.glyph||'';document.body.appendChild(mover);if(target)target.classList.add('anim-hidden');
+    requestAnimationFrame(function(){mover.style.transform='translate('+(tr.left-fr.left)+'px,'+(tr.top-fr.top)+'px) scale(1.04)';});
+    setTimeout(function(){mover.remove();if(target)target.classList.remove('anim-hidden');if(m.promo){var p=to.querySelector('.pc');if(p)p.classList.add('promotion-pop');}},250);to.classList.add('move-arrival');setTimeout(function(){to.classList.remove('move-arrival');},360);
+  }
   function toast(msg, ms) {
     var t = $('#toast');
     t.textContent = msg; t.hidden = false;
@@ -48,7 +56,7 @@
   try { cores = A ? Number(A.cores()) || 4 : (navigator.hardwareConcurrency || 4); } catch (e) { /* default */ }
 
   var DEF = {
-    multipv: 1, threads: Math.max(1, cores), hash: 256,
+    multipv: 1, threads: Math.max(1, cores), hash: 256, soundEnabled: true,
     limitMode: 'inf', limitDepth: 99, limitTime: 3600, reviewDepth: 18,
     play: { on: false, color: 'w', limitStrength: true, elo: 1500, skill: 10, mode: 'time', time: 1000, depth: 10 },
     opts: {}, flip: false, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', moveClassification: true, liveAnalysis: true, hideBrilliant: false, hideGreat: false, hideBook: false
@@ -263,8 +271,11 @@
     if (e.target === this) { this.hidden = true; promoPending = null; clearSel(); }
   });
 
-  function playMove(m) {
-    game.play(m);
+  function playMove(m, soundKind) {
+    var fromEl=sqEls[m.from], moving=fromEl.querySelector('.pc'), cap=sqEls[m.to].querySelector('.pc'), piece=game.pos.board[m.from], captured=game.pos.board[m.to];
+    pendingMoveAnimation={from:m.from,to:m.to,fromRect:fromEl.getBoundingClientRect(),background:moving?moving.style.backgroundImage:'',position:moving?moving.style.backgroundPosition:'',glyph:moving?moving.textContent:GLYPH[C.typeOf(piece)],captured:!!captured||!!(m.flags&C.F_EP),capturedGlyph:captured?GLYPH[C.typeOf(captured)]:'♟',promo:!!m.promo};
+    game.play(m); var st=game.status();
+    if(st&&/skakmat|checkmate/i.test(st.reason||''))playSound('game-end'); else if(game.pos.inCheck())playSound('move-check'); else if(m.promo)playSound('promote'); else if(m.flags&C.F_CASTLE)playSound('castle'); else if(pendingMoveAnimation.captured)playSound('capture'); else playSound(soundKind||'move-self');
     afterChange();
   }
 
@@ -451,7 +462,8 @@
       return prefix.length <= line.length && prefix.every(function (m, i) { return line[i] === m; });
     });
   }
-  // Skor dikonversi ke peluang menang (%) agar +900 -> +500 tidak dianggap kesalahan besar.
+  // Expected score 0..1 dari evaluasi centipawn. Aproksimasi, bukan rumus internal Chess.com.
+  function expectedPoints(cp) { cp=Math.max(-1500,Math.min(1500,cp)); return 1/(1+Math.exp(-cp/240)); }
   function wpOf(cp) { cp = Math.max(-1000, Math.min(1000, cp)); return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1); }
   var MAT_VAL = {}; MAT_VAL[C.P] = 1; MAT_VAL[C.N] = 3; MAT_VAL[C.B] = 3; MAT_VAL[C.R] = 5; MAT_VAL[C.Q] = 9;
   function matDiff(pos, color) {
@@ -539,9 +551,9 @@
   // Hasil: [label, simbol, kelas, pending]
   function gradeMove(before, uci, isBest, bestPv, moverBefore, moverAfter, moverSecond, index, solid) {
     var wB = wpOf(moverBefore), wA = wpOf(moverAfter);
-    var loss = isBest ? 0 : Math.max(0, wB - wA), near = isBest || loss <= 1.5;
+    var loss = isBest ? 0 : Math.max(0, expectedPoints(moverBefore) - expectedPoints(moverAfter)), near = isBest || loss <= 0.02;
     if (before.legalMoves().length === 1) return ['Forced', '↗', 'forced'];
-    if (isBookMove(index, uci) && loss <= 5) return ['Book', '▤', 'book'];
+    if (isBookMove(index, uci) && loss <= 0.05) return ['Book', '▤', 'book'];
     var wS = (moverSecond === null || moverSecond === undefined) ? null : wpOf(moverSecond);
     var recap = isRecapture(index), pend = false;
     // Brilliant: langkah terbaik/hampir terbaik dengan pengorbanan nyata yang bertahan di PV,
@@ -567,18 +579,12 @@
       var pg = index > 0 ? gradeFor(index - 1) : null;
       if (pg && (pg.cls === 'mistake' || pg.cls === 'blunder') && wB >= 65 && wA <= 65 && loss > 5)
         out = ['Miss', '×', 'miss'];
-      else if (loss > 2 && loss <= 10 && makesThreat(before, uci)) out = ['Tricky', '?!', 'tricky'];
-      else if (loss <= 2) out = ['Excellent', '✓', 'excellent'];
-      else if (loss <= 5) out = ['Good', '✓', 'good'];
-      else {
-        // Batas keparahan bila posisi masih jelas menang sesudah langkah (menghindari "blunder" palsu
-        // saat +9 menjadi +6): >=90% -> paling buruk Good, >=80% -> Inaccuracy, >=65% -> Mistake.
-        var cap = wA >= 90 ? 2 : wA >= 80 ? 3 : wA >= 65 ? 4 : 5;
-        var lvl = loss <= 10 ? 3 : loss <= 20 ? 4 : 5;
-        lvl = Math.min(lvl, cap);
-        out = lvl === 2 ? ['Good', '✓', 'good'] : lvl === 3 ? ['Inaccuracy', '?!', 'inaccuracy'] :
-          lvl === 4 ? ['Mistake', '?', 'mistake'] : ['Blunder', '??', 'blunder'];
-      }
+      else if (loss > 0.02 && loss <= 0.10 && makesThreat(before, uci)) out = ['Tricky', '?!', 'tricky'];
+      else if (loss <= 0.02) out = ['Excellent', '✓', 'excellent'];
+      else if (loss <= 0.05) out = ['Good', '✓', 'good'];
+      else if (loss <= 0.10) out = ['Inaccuracy', '?!', 'inaccuracy'];
+      else if (loss <= 0.20) out = ['Mistake', '?', 'mistake'];
+      else out = ['Blunder', '??', 'blunder'];
     }
     out.push(pend);
     return out;
@@ -1121,7 +1127,7 @@
       var stale = job.moves.length !== game.index || game.index !== game.moves.length;
       if (!stale && mv && mv !== '(none)') {
         var m = game.pos.parseUci(mv);
-        if (m) { playMove(m); return; }
+        if (m) { playMove(m, 'move-opponent'); return; }
       }
     } else if (job.type === 'analyze') {
       if (an.job === job) an.done = true;
@@ -1169,7 +1175,7 @@
     an = freshAn();
     // Nilai yang sudah ada di cache (mis. dari Live Analysis posisi sebelumnya) langsung dipakai.
     regradeAll();
-    renderBoard(); renderMoves(); renderStatus(); renderLines(); renderArrows();
+    renderBoard(); animatePendingMove(); renderMoves(); renderStatus(); renderLines(); renderArrows();
     renderOpening(game.index > 0 && game.index === game.moves.length);
     // Live Analysis posisi baru selalu dijadwalkan lebih dulu. Antrean klasifikasi baru boleh jalan
     // setelah Live Analysis matang (lihat scheduleEngine/clsKick) - tidak pernah menggantikannya.
@@ -1182,6 +1188,8 @@
   $('#bNext').onclick = function () { game.goto(game.index + 1); afterChange(); };
   $('#bEnd').onclick = function () { game.goto(game.moves.length); afterChange(); };
   $('#bFlip').onclick = function () { S.flip = !S.flip; saveSettings(); layoutBoard(); renderBoard(); renderLines(); renderArrows(); };
+  $('#bSound').onclick = function () { S.soundEnabled = S.soundEnabled === false; saveSettings(); this.textContent = S.soundEnabled ? '🔊' : '🔇'; this.title = S.soundEnabled ? 'Matikan suara' : 'Aktifkan suara'; if(S.soundEnabled)playSound('move-self'); };
+  $('#bSound').textContent = S.soundEnabled === false ? '🔇' : '🔊';
 
   $('#bAnalyze').onclick = function () {
     if (!engineReady) { toast('Engine Stockfish belum siap. Tunggu sampai engine selesai dimuat.'); return; }
