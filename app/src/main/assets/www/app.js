@@ -559,7 +559,7 @@
     var idx = game.index - 1, key = game.startFen + '|' + game.uciMoves(game.index).join(' ');
     if (moveGrades[idx] && moveGrades[idx].key === key) return;
     if (quickReview) return;
-    quickReview = { token: ++quickReviewSeq, index: idx, key: key, beforeWhite: null, secondWhite: null, afterWhite: null, best: null, pv: [], resumeAnalyze: analyzing };
+    quickReview = { token: ++quickReviewSeq, index: idx, key: key, beforeWhite: null, secondWhite: null, afterWhite: null, best: null, pv: [] };
     var before = game.positionAt(idx);
     eng.search({ type: 'quick-before', quickIndex: idx, quickToken: quickReview.token, startFen: game.startFen, moves: game.uciMoves(idx),
       pos: before, go: 'depth 10',
@@ -677,7 +677,7 @@
   }
   function startReview() {
     if (!engineReady || !game.moves.length) { toast('Mainkan langkah atau impor PGN terlebih dahulu'); return; }
-    if (review.active) { review.active = false; eng.stop(); renderReview(); return; }
+    if (review.active) { review.active = false; eng.stop(); renderReview(); scheduleEngine(); return; }
     quickReview = null; quickReviewSeq++; pendingLiveGrade = null;
     review = { active: true, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [],
       moves: game.uciMoves(game.moves.length), fen: game.startFen,
@@ -1283,13 +1283,11 @@
     try { r = JSON.parse(A.useNet(name)); } catch (e) { toast('Gagal memilih jaringan'); return; }
     if (!r || !r.path) { toast('Jaringan tidak ditemukan'); return; }
     toast('Memuat jaringan…', 4000);
-    var wasAnalyzing = analyzing;
     engineReady = false;
     eng.loadNet(r.path, function () {
       engineReady = true;
       A.netOk();
       refreshNets(); renderEngineSettings();
-      analyzing = wasAnalyzing;
       toast('Jaringan aktif: ' + name);
       scheduleEngine(); refreshUi();
     });
