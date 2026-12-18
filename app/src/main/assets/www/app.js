@@ -236,12 +236,77 @@
     return -1;
   }
 
+  /* Animasi berbasis perbedaan posisi untuk navigasi riwayat (maju/mundur). */
+  var shownBoard = null;
+  function sqDistance(a,b) { return Math.max(Math.abs((a & 7)-(b & 7)), Math.abs((a >> 3)-(b >> 3))); }
+  function planHistoryAnimation(prev,next) {
+    var diff=[], vanished=[], appeared=[], usedV={}, usedA={}, moves=[];
+    for(var i=0;i<64;i++) if(prev[i]!==next[i]) { diff.push(i); if(prev[i])vanished.push(i); if(next[i])appeared.push(i); }
+    if(!diff.length || diff.length>4) return null;
+    function nearest(a,match) {
+      var best=-1,dist=99;
+      vanished.forEach(function(v){if(!usedV[v]&&match(v)){var d=sqDistance(v,a);if(d<dist){dist=d;best=v;}}});
+      return best;
+    }
+    appeared.forEach(function(a){
+      var v=nearest(a,function(x){return prev[x]===next[a];});
+      if(v>=0){usedV[v]=usedA[a]=true;moves.push({from:v,to:a,code:next[a]});}
+    });
+    appeared.forEach(function(a){
+      if(usedA[a])return;
+      var v=nearest(a,function(x){return C.typeOf(prev[x])===C.P&&C.colorOf(prev[x])===C.colorOf(next[a]);});
+      if(v>=0){usedV[v]=usedA[a]=true;moves.push({from:v,to:a,code:next[a],promo:true});}
+    });
+    return {moves:moves,out:vanished.filter(function(v){return !usedV[v];}),inn:appeared.filter(function(a){return !usedA[a];})};
+  }
+  function runHistoryAnimation(plan,origins,nodes) {
+    var speed=motionScale(),maxDuration=0;
+    plan.moves.forEach(function(m){
+      var dst=nodes[m.to],origin=origins[m.from];
+      if(!dst||!origin||!dst.animate)return;
+      var rect=dst.getBoundingClientRect(),dx=origin.left-rect.left,dy=origin.top-rect.top;
+      if(!dx&&!dy)return;
+      var dist=Math.max(1,sqDistance(m.from,m.to)),duration=Math.round(clamp(150+36*dist,170,400)*speed);
+      var knight=C.typeOf(m.code)===C.N;
+      var frames=[{transform:'translate('+dx+'px,'+dy+'px) scale(1)',filter:'drop-shadow(0 0 0 rgba(0,0,0,0))'}];
+      frames.push({offset:.52,transform:'translate('+(dx*.48)+'px,'+(dy*.48)+'px) scale('+(knight?1.2:1.09)+')',filter:'drop-shadow(0 4px 3px rgba(0,0,0,.35))'});
+      frames.push({transform:'translate(0,0) scale(1)',filter:'drop-shadow(0 0 0 rgba(0,0,0,0))'});
+      dst.style.zIndex='25';
+      var animation=dst.animate(frames,{duration:duration,easing:'cubic-bezier(.22,.8,.3,1)'});
+      var clean=function(){dst.style.zIndex='';};
+      animation.onfinish=clean;animation.oncancel=clean;
+      maxDuration=Math.max(maxDuration,duration);
+      if(m.promo)dst.classList.add('promotion-pop');
+    });
+    plan.out.forEach(function(q){
+      var node=nodes['out'+q];if(!node||!node.animate)return;
+      var a=node.animate([{opacity:1,transform:'scale(1)'},{opacity:1,offset:.5},{opacity:0,transform:'scale(.65)'}],
+        {duration:Math.max(190,Math.round((maxDuration*.55+100)*speed)),easing:'ease-in'});
+      a.onfinish=a.oncancel=function(){if(node.parentNode)node.parentNode.removeChild(node);};
+    });
+    plan.inn.forEach(function(q){
+      var node=nodes[q];if(node&&node.animate)node.animate([{opacity:0,transform:'scale(.65)'},{opacity:1,transform:'scale(1)'}],
+        {duration:Math.max(200,Math.round(Math.max(maxDuration*.8,220)*speed)),easing:'ease-out'});
+    });
+  }
+
   function renderBoard() {
     var pos = game.pos, last = game.index > 0 ? game.moves[game.index - 1] : null;
     var chk = pos.inCheck() ? kingSquare(pos, pos.turn) : -1;
     var dests = {};
     for (var i = 0; i < selMoves.length; i++) dests[selMoves[i].to] = selMoves[i].flags & C.F_CAP ? 2 : 1;
     boardEl.classList.toggle('mate',!!game.status()&&pos.inCheck());
+    var nextBoard=Array.prototype.slice.call(pos.board,0,64), plan=null, origins={}, nodes={};
+    /* Jangan gandakan animasi input pemain: langkah langsung tetap memakai animasi overlay yang ada. */
+    if(shownBoard && !pendingMoveAnimation && motionAllowed()) {
+      try {
+        plan=planHistoryAnimation(shownBoard,nextBoard);
+        if(plan) plan.moves.forEach(function(m){
+          var oldNode=sqEls[m.from].querySelector('.pc:not(.pc-out)');
+          origins[m.from]=(oldNode||sqEls[m.from]).getBoundingClientRect();
+        });
+      } catch(e) { plan=null; }
+    }
     for (var sq = 0; sq < 64; sq++) {
       var el = sqEls[sq], p = pos.board[sq];
       var cls = 'sq ' + (((sq & 7) + (sq >> 3)) % 2 === 0 ? 'd' : 'l');
@@ -255,11 +320,19 @@
       if (dests[sq] === 1) cls += ' dest'; else if (dests[sq] === 2) cls += ' destcap';
       if (drag && drag.moved && drag.sq === sq) cls += ' hide';
       el.className = cls;
-      var old = el.querySelector('.pc');
-      if (old) el.removeChild(old);
+      var old = el.querySelector('.pc:not(.pc-out)');
       var oldBadge = el.querySelector('.board-feedback');
       if (oldBadge) el.removeChild(oldBadge);
-      if (p) el.appendChild(pieceNode(p));
+      if (old && el._code === (p || 0) && p) { nodes[sq]=old; continue; }
+      if (old) {
+        if (plan && plan.out.indexOf(sq)>=0) {
+          old.classList.add('pc-out');
+          old.style.cssText += ';position:absolute;left:6%;top:6%;width:88%;height:88%;z-index:2';
+          nodes['out'+sq]=old;
+        } else el.removeChild(old);
+      }
+      el._code=p||0;
+      if(p){var nn=pieceNode(p);el.appendChild(nn);nodes[sq]=nn;}
     }
     if (game.index > 0 && S.moveClassification) {
       var grade = gradeFor(game.index - 1);
@@ -272,6 +345,8 @@
           sqEls[game.moves[game.index - 1].to].appendChild(badge); }
       }
     }
+    if(plan) { try { runHistoryAnimation(plan,origins,nodes); } catch(e) { /* animasi tidak boleh merusak papan */ } }
+    shownBoard=nextBoard;
   }
 
   // Penilaian untuk ply ke-i (0-based): hasil penilaian cepat lebih diutamakan daripada review penuh.
