@@ -36,15 +36,17 @@
   };
 
   var toastTimer = null;
+  var autoplayTimer = null, autoplay = false;
   var pendingMoveAnimation = null, soundPool = Object.create(null);
-  function playSound(name) { if(S.soundEnabled===false)return; try { var a=soundPool[name]; if(!a){a=new Audio('sounds/default/'+name+'.mp3');a.preload='auto';a.volume=.62;soundPool[name]=a;} a.currentTime=0;var p=a.play();if(p&&p.catch)p.catch(function(){}); } catch(e){} }
+  function playSound(name) { if(S.soundEnabled===false)return; try { var a=soundPool[name]; if(!a){a=new Audio('sounds/default/'+name+'.mp3');a.preload='auto';soundPool[name]=a;} a.volume=clamp(Number(S.soundVolume==null?62:S.soundVolume)/100,0,1);a.currentTime=0;var p=a.play();if(p&&p.catch)p.catch(function(){}); } catch(e){} }
   function animatePiece(fromRect,toRect,node,kind) {
     if(!fromRect||!toRect||!node)return;
     var layer=document.createElement('div');layer.className='move-fx '+(kind||'moving-anim');
     layer.style.left=fromRect.left+'px';layer.style.top=fromRect.top+'px';layer.style.width=fromRect.width+'px';layer.style.height=fromRect.height+'px';
     var piece=node.cloneNode(true);piece.style.width='88%';piece.style.height='88%';piece.style.margin='auto';layer.appendChild(piece);document.body.appendChild(layer);
-    raf(function(){layer.style.transform='translate('+(toRect.left-fromRect.left)+'px,'+(toRect.top-fromRect.top)+'px)';});
-    setTimeout(function(){if(layer.parentNode)layer.parentNode.removeChild(layer);},kind==='captured-anim'?280:270);
+    if(kind==='captured-anim'){layer.style.left=toRect.left+'px';layer.style.top=toRect.top+'px';layer.style.transform='scale(1)';}
+    raf(function(){layer.style.transform='translate('+(toRect.left-fromRect.left)+'px,'+(toRect.top-fromRect.top)+'px) scale(1)';});
+    setTimeout(function(){if(layer.parentNode)layer.parentNode.removeChild(layer);},kind==='captured-anim'?620:390);
   }
   function animatePendingMove() {
     var m=pendingMoveAnimation;pendingMoveAnimation=null;if(!m)return;
@@ -52,7 +54,7 @@
     animatePiece(m.fromRect,m.toRect,m.movingNode,'moving-anim');
     if(m.rook)animatePiece(m.rook.fromRect,m.rook.toRect,m.rook.node,'moving-anim rook-anim');
     var to=sqEls[m.to];if(to){to.classList.add('move-arrival');setTimeout(function(){to.classList.remove('move-arrival');},360);}
-    if(m.promo)setTimeout(function(){var p=sqEls[m.to].querySelector('.pc');if(p)p.classList.add('promotion-pop');},250);
+    if(m.promo)setTimeout(function(){var p=sqEls[m.to].querySelector('.pc');if(p){p.classList.add('promotion-pop');var fx=h('span','promotion-stars','✦ ✧ ✦');sqEls[m.to].appendChild(fx);setTimeout(function(){if(fx.parentNode)fx.parentNode.removeChild(fx);},850);}},270);
   }
   function toast(msg, ms) {
     var t = $('#toast');
@@ -66,7 +68,7 @@
   try { cores = A ? Number(A.cores()) || 4 : (navigator.hardwareConcurrency || 4); } catch (e) { /* default */ }
 
   var DEF = {
-    multipv: 1, threads: Math.max(1, cores), hash: 256, soundEnabled: true,
+    multipv: 1, threads: Math.max(1, cores), hash: 256, soundEnabled: true, soundVolume: 62,
     limitMode: 'inf', limitDepth: 99, limitTime: 3600, reviewDepth: 18,
     play: { on: false, color: 'w', limitStrength: true, elo: 1500, skill: 10, mode: 'time', time: 1000, depth: 10 },
     opts: {}, flip: false, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', moveClassification: true, liveAnalysis: true, hideBrilliant: false, hideGreat: false, hideBook: false
@@ -312,6 +314,7 @@
       drag.moved = true;
       ghostEl.textContent = '';
       ghostEl.appendChild(pieceNode(game.pos.board[drag.sq]));
+      ghostEl.classList.add('drag-active');
       ghostEl.style.display = 'block';
       renderBoard();
     }
@@ -320,7 +323,7 @@
   function endDrag(e, cancel) {
     if (!drag) return;
     var d = drag; drag = null;
-    ghostEl.style.display = 'none';
+    ghostEl.style.display = 'none'; ghostEl.classList.remove('drag-active');
     if (d.moved) {
       var sq = cancel ? -1 : sqFromPoint(e.clientX, e.clientY);
       if (sq >= 0 && sq !== d.sq && selMoves.some(function (m) { return m.to === sq; })) tryMove(d.sq, sq);
@@ -1198,10 +1201,14 @@
   }
 
   /* ----------------------------------------------------------- navigasi */
-  $('#bStart').onclick = function () { game.goto(0); afterChange(); };
-  $('#bPrev').onclick = function () { game.goto(game.index - 1); afterChange(); };
-  $('#bNext').onclick = function () { game.goto(game.index + 1); afterChange(); };
-  $('#bEnd').onclick = function () { game.goto(game.moves.length); afterChange(); };
+  function stopAutoplay(){if(autoplayTimer!==null){clearInterval(autoplayTimer);autoplayTimer=null;}autoplay=false;var b=$('#bPlay');if(b){b.textContent='▶';b.title='Putar otomatis';b.classList.remove('playing');}}
+  function stepAutoplay(){if(game.index>=game.moves.length){stopAutoplay();return;}game.goto(game.index+1);afterChange();if(game.index>=game.moves.length)stopAutoplay();}
+  function toggleAutoplay(){if(autoplay){stopAutoplay();return;}if(game.index>=game.moves.length)game.goto(0);autoplay=true;var b=$('#bPlay');b.textContent='Ⅱ';b.title='Jeda';b.classList.add('playing');afterChange();autoplayTimer=setInterval(stepAutoplay,850);}
+  $('#bStart').onclick = function () { stopAutoplay(); game.goto(0); afterChange(); };
+  $('#bPrev').onclick = function () { stopAutoplay(); game.goto(game.index - 1); afterChange(); };
+  $('#bPlay').onclick = toggleAutoplay;
+  $('#bNext').onclick = function () { stopAutoplay(); game.goto(game.index + 1); afterChange(); };
+  $('#bEnd').onclick = function () { stopAutoplay(); game.goto(game.moves.length); afterChange(); };
   $('#bFlip').onclick = function () { S.flip = !S.flip; saveSettings(); layoutBoard(); renderBoard(); renderLines(); renderArrows(); };
   $('#bSound').onclick = function () { S.soundEnabled = S.soundEnabled === false; saveSettings(); this.textContent = S.soundEnabled ? '🔊' : '🔇'; this.title = S.soundEnabled ? 'Matikan suara' : 'Aktifkan suara'; if(S.soundEnabled)playSound('move-self'); };
   $('#bSound').textContent = S.soundEnabled === false ? '🔇' : '🔊';
@@ -1481,6 +1488,7 @@
       scheduleEngine();
       renderBoard();
     })));
+    sV.appendChild(field('Volume sound effect', 'Atur kekuatan suara efek (0–100%)', mkRange(clamp(Number(S.soundVolume==null?62:S.soundVolume),0,100), 0, 100, 1, function(v){return v+'%';}, function(v){S.soundVolume=v;saveSettings();} )));
     sV.appendChild(field('Panah langkah', null, mkSwitch(S.arrows, function (v) { S.arrows = v; saveSettings(); renderArrows(); })));
     sV.appendChild(field('Mode panah', 'Top Lanjutan = langkah terbaik selanjutnya · Top Alternatif = langkah terbaik di posisi sebelumnya', mkSelect([['continuation','Top Lanjutan'],['alternative','Top Alternatif']], S.arrowMode, function(v){S.arrowMode=v;settingChanged(true);})));
     sV.appendChild(field('Sembunyikan Brilliant', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideBrilliant, function(v){S.hideBrilliant=v;saveSettings();renderBoard();renderReview();})));
