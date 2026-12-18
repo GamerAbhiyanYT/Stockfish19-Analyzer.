@@ -88,8 +88,14 @@
       ],{duration:duration,easing:'cubic-bezier(.2,.78,.22,1)',fill:'forwards'});
       animation.onfinish=finish;animation.oncancel=finish;
     } else {
-      layer.style.transition='transform '+duration+'ms cubic-bezier(.2,.78,.22,1)';
-      raf(function(){layer.style.transform='translate3d('+dx+'px,'+dy+'px,0) scale(1)';});
+      layer.style.transition='transform '+Math.round(duration*.42)+'ms cubic-bezier(.2,.78,.22,1)';
+      raf(function(){
+        layer.style.transform='translate3d('+(dx*.42)+'px,'+(dy*.42-Math.min(10,fromRect.height*.12))+'px,0) scale(1.08) rotate('+tilt+'deg)';
+        setTimeout(function(){
+          layer.style.transition='transform '+Math.round(duration*.58)+'ms cubic-bezier(.2,.78,.22,1)';
+          layer.style.transform='translate3d('+dx+'px,'+dy+'px,0) scale(1) rotate(0deg)';
+        },Math.round(duration*.42));
+      });
       setTimeout(finish,duration+50);
     }
     return duration;
