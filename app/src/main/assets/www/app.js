@@ -52,14 +52,29 @@
     layer.style.width=fromRect.width+'px';layer.style.height=fromRect.height+'px';
     var piece=node.cloneNode(true);piece.style.width='88%';piece.style.height='88%';piece.style.margin='auto';
     layer.appendChild(piece);document.body.appendChild(layer);
-    var oldOpacity=targetNode?targetNode.style.opacity:'';
     var finished=false,scale=motionScale();
-    /* Sembunyikan bidak DOM tujuan selama clone bergerak agar tidak terjadi double-render. */
-    if(targetNode){targetNode.style.opacity='0';targetNode.style.pointerEvents='none';}
+    /* Hitung animasi aktif per node agar animasi beruntun tidak memunculkan ghost
+       atau meninggalkan bidak tujuan dalam keadaan tersembunyi. */
+    if(targetNode){
+      if(!targetNode._moveAnimHideCount){
+        targetNode._moveAnimOldOpacity=targetNode.style.opacity;
+        targetNode._moveAnimOldPointerEvents=targetNode.style.pointerEvents;
+      }
+      targetNode._moveAnimHideCount=(targetNode._moveAnimHideCount||0)+1;
+      targetNode.style.opacity='0';targetNode.style.pointerEvents='none';
+    }
     function finish(){
       if(finished)return;finished=true;
       if(layer.parentNode)layer.parentNode.removeChild(layer);
-      if(targetNode){targetNode.style.opacity=oldOpacity;targetNode.style.pointerEvents='';}
+      if(targetNode){
+        targetNode._moveAnimHideCount=Math.max(0,(targetNode._moveAnimHideCount||1)-1);
+        if(!targetNode._moveAnimHideCount){
+          targetNode.style.opacity=targetNode._moveAnimOldOpacity||'';
+          targetNode.style.pointerEvents=targetNode._moveAnimOldPointerEvents||'';
+          delete targetNode._moveAnimOldOpacity;
+          delete targetNode._moveAnimOldPointerEvents;
+        }
+      }
     }
     var dx=toRect.left-fromRect.left,dy=toRect.top-fromRect.top;
     var duration=Math.round((kind&&kind.indexOf('rook')>=0?330:410)*scale);
@@ -112,11 +127,10 @@
     if(m.capturedNode)animateCaptureShatter(m.capturedRect,m.capturedNode);
     var to=sqEls[m.to],target=to&&to.querySelector('.pc');
     var moveDuration=animatePiece(m.fromRect,m.toRect,m.movingNode,'moving-anim',target);
-    var rookDuration=0;
     if(m.rook){
       var rookTo=m.to>m.from?m.from+1:m.from-1;
       var rookTarget=sqEls[rookTo]&&sqEls[rookTo].querySelector('.pc');
-      rookDuration=animatePiece(m.rook.fromRect,m.rook.toRect,m.rook.node,'moving-anim rook-anim',rookTarget);
+      animatePiece(m.rook.fromRect,m.rook.toRect,m.rook.node,'moving-anim rook-anim',rookTarget);
     }
     if(to){to.classList.add('move-arrival');setTimeout(function(){to.classList.remove('move-arrival');},Math.max(420,moveDuration+40));}
     if(m.promo)setTimeout(function(){
