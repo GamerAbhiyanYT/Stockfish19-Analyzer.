@@ -37,12 +37,22 @@
 
   var toastTimer = null;
   var pendingMoveAnimation = null, soundPool = Object.create(null);
-  function playSound(name) { if (S.soundEnabled === false) return; try { var a=soundPool[name]; if(!a){a=new Audio('sounds/default/'+name+'.mp3');soundPool[name]=a;} a.currentTime=0; var p=a.play(); if(p&&p.catch)p.catch(function(){}); } catch(e){} }
-  function animatePendingMove() { var m=pendingMoveAnimation; pendingMoveAnimation=null; if(!m)return; var to=sqEls[m.to], target=to&&to.querySelector('.pc'); if(!to)return; var tr=to.getBoundingClientRect(), fr=m.fromRect;
-    if(m.captured){var gone=document.createElement('i');gone.className='pc captured-anim';gone.style.left=tr.left+'px';gone.style.top=tr.top+'px';gone.style.width=tr.width+'px';gone.style.height=tr.height+'px';gone.textContent=m.capturedGlyph;document.body.appendChild(gone);setTimeout(function(){gone.remove();},260);}
-    var mover=document.createElement('i');mover.className='pc moving-anim';mover.style.left=fr.left+'px';mover.style.top=fr.top+'px';mover.style.width=fr.width+'px';mover.style.height=fr.height+'px';mover.style.backgroundImage=m.background||'';mover.style.backgroundSize='600% 200%';mover.style.backgroundPosition=m.position||'';mover.textContent=m.glyph||'';document.body.appendChild(mover);if(target)target.classList.add('anim-hidden');
-    requestAnimationFrame(function(){mover.style.transform='translate('+(tr.left-fr.left)+'px,'+(tr.top-fr.top)+'px) scale(1.04)';});
-    setTimeout(function(){mover.remove();if(target)target.classList.remove('anim-hidden');if(m.promo){var p=to.querySelector('.pc');if(p)p.classList.add('promotion-pop');}},250);to.classList.add('move-arrival');setTimeout(function(){to.classList.remove('move-arrival');},360);
+  function playSound(name) { if(S.soundEnabled===false)return; try { var a=soundPool[name]; if(!a){a=new Audio('sounds/default/'+name+'.mp3');a.preload='auto';a.volume=.62;soundPool[name]=a;} a.currentTime=0;var p=a.play();if(p&&p.catch)p.catch(function(){}); } catch(e){} }
+  function animatePiece(fromRect,toRect,node,kind) {
+    if(!fromRect||!toRect||!node)return;
+    var layer=document.createElement('div');layer.className='move-fx '+(kind||'moving-anim');
+    layer.style.left=fromRect.left+'px';layer.style.top=fromRect.top+'px';layer.style.width=fromRect.width+'px';layer.style.height=fromRect.height+'px';
+    var piece=node.cloneNode(true);piece.style.width='88%';piece.style.height='88%';piece.style.margin='auto';layer.appendChild(piece);document.body.appendChild(layer);
+    raf(function(){layer.style.transform='translate('+(toRect.left-fromRect.left)+'px,'+(toRect.top-fromRect.top)+'px)';});
+    setTimeout(function(){if(layer.parentNode)layer.parentNode.removeChild(layer);},kind==='captured-anim'?280:270);
+  }
+  function animatePendingMove() {
+    var m=pendingMoveAnimation;pendingMoveAnimation=null;if(!m)return;
+    if(m.capturedNode)animatePiece(m.capturedRect,m.capturedRect,m.capturedNode,'captured-anim');
+    animatePiece(m.fromRect,m.toRect,m.movingNode,'moving-anim');
+    if(m.rook)animatePiece(m.rook.fromRect,m.rook.toRect,m.rook.node,'moving-anim rook-anim');
+    var to=sqEls[m.to];if(to){to.classList.add('move-arrival');setTimeout(function(){to.classList.remove('move-arrival');},360);}
+    if(m.promo)setTimeout(function(){var p=sqEls[m.to].querySelector('.pc');if(p)p.classList.add('promotion-pop');},250);
   }
   function toast(msg, ms) {
     var t = $('#toast');
@@ -176,6 +186,7 @@
     var chk = pos.inCheck() ? kingSquare(pos, pos.turn) : -1;
     var dests = {};
     for (var i = 0; i < selMoves.length; i++) dests[selMoves[i].to] = selMoves[i].flags & C.F_CAP ? 2 : 1;
+    boardEl.classList.toggle('mate',!!game.status()&&pos.inCheck());
     for (var sq = 0; sq < 64; sq++) {
       var el = sqEls[sq], p = pos.board[sq];
       var cls = 'sq ' + (((sq & 7) + (sq >> 3)) % 2 === 0 ? 'd' : 'l');
@@ -272,10 +283,14 @@
   });
 
   function playMove(m, soundKind) {
-    var fromEl=sqEls[m.from], moving=fromEl.querySelector('.pc'), cap=sqEls[m.to].querySelector('.pc'), piece=game.pos.board[m.from], captured=game.pos.board[m.to];
-    pendingMoveAnimation={from:m.from,to:m.to,fromRect:fromEl.getBoundingClientRect(),background:moving?moving.style.backgroundImage:'',position:moving?moving.style.backgroundPosition:'',glyph:moving?moving.textContent:GLYPH[C.typeOf(piece)],captured:!!captured||!!(m.flags&C.F_EP),capturedGlyph:captured?GLYPH[C.typeOf(captured)]:'♟',promo:!!m.promo};
-    game.play(m); var st=game.status();
-    if(st&&/skakmat|checkmate/i.test(st.reason||''))playSound('game-end'); else if(game.pos.inCheck())playSound('move-check'); else if(m.promo)playSound('promote'); else if(m.flags&C.F_CASTLE)playSound('castle'); else if(pendingMoveAnimation.captured)playSound('capture'); else playSound(soundKind||'move-self');
+    var fromEl=sqEls[m.from],moving=fromEl.querySelector('.pc'),piece=game.pos.board[m.from];
+    var capturedSq=m.to;if(m.flags&C.F_EP)capturedSq=m.to+(C.colorOf(piece)===0?-8:8);
+    var capEl=sqEls[capturedSq],capNode=capEl&&capEl.querySelector('.pc');
+    pendingMoveAnimation={from:m.from,to:m.to,fromRect:fromEl.getBoundingClientRect(),toRect:sqEls[m.to].getBoundingClientRect(),movingNode:moving?moving.cloneNode(true):pieceNode(piece),capturedNode:capNode?capNode.cloneNode(true):null,capturedRect:capEl?capEl.getBoundingClientRect():null,promo:!!m.promo};
+    if(m.flags&C.F_CASTLE){var rookFrom=m.to>m.from?m.from+3:m.from-4,rookTo=m.to>m.from?m.from+1:m.from-1,rookEl=sqEls[rookFrom],rookNode=rookEl&&rookEl.querySelector('.pc');if(rookNode)pendingMoveAnimation.rook={fromRect:rookEl.getBoundingClientRect(),toRect:sqEls[rookTo].getBoundingClientRect(),node:rookNode.cloneNode(true)};}
+    game.play(m);var st=game.status();
+    if(st){if(game.pos.inCheck()){playSound('move-check');setTimeout(function(){playSound('game-end');},230);}else playSound('game-end');}
+    else if(game.pos.inCheck())playSound('move-check');else if(m.promo)playSound('promote');else if(m.flags&C.F_CASTLE)playSound('castle');else if(pendingMoveAnimation.capturedNode)playSound('capture');else playSound(soundKind||'move-self');
     afterChange();
   }
 
