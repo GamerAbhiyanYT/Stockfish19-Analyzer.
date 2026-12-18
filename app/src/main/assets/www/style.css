@@ -237,3 +237,59 @@ details.sect summary { cursor: pointer; font-weight: 600; padding-bottom: 10px; 
 .promotion-star:nth-child(1){--sx:-24px;--sy:-22px}.promotion-star:nth-child(2){--sx:22px;--sy:-26px}.promotion-star:nth-child(3){--sx:-27px;--sy:18px}.promotion-star:nth-child(4){--sx:26px;--sy:20px}.promotion-star:nth-child(5){--sx:0px;--sy:-34px}
 @keyframes star-particle{0%{opacity:0;transform:translate(0,0) scale(.15) rotate(-35deg)}25%{opacity:1;transform:translate(calc(var(--sx)*.45),calc(var(--sy)*.45)) scale(1.2) rotate(12deg)}100%{opacity:0;transform:translate(var(--sx),var(--sy)) scale(.35) rotate(65deg)}}
 @media(prefers-reduced-motion:reduce){.capture-shard,.promotion-star,.sq.move-arrival::after{animation:none!important}.move-fx{transition:none!important}}
+
+
+/* Check / checkmate board effects: soft red radial king highlight + circular light shockwave. */
+.sq.chk::before{
+  z-index:0;
+  background:radial-gradient(circle at 50% 50%,
+    rgba(255,255,255,.98) 0%,
+    rgba(255,190,190,.98) 13%,
+    rgba(255,76,76,.92) 32%,
+    rgba(205,20,28,.72) 56%,
+    rgba(125,0,10,.18) 76%,
+    rgba(125,0,10,0) 84%);
+  animation:check-radial-glow .9s ease-in-out infinite alternate;
+}
+.sq.chk{animation:none!important;}
+.sq.mate-king::before{
+  background:radial-gradient(circle at 50% 50%,
+    rgba(255,255,255,1) 0%,
+    rgba(255,226,226,.98) 12%,
+    rgba(255,92,92,.95) 30%,
+    rgba(220,22,34,.78) 52%,
+    rgba(150,0,18,.24) 75%,
+    rgba(150,0,18,0) 86%);
+  box-shadow:inset 0 0 22px rgba(255,255,255,.28),0 0 20px rgba(255,40,55,.58);
+  animation:mate-orb-pulse .72s ease-in-out 2 alternate;
+}
+.sq.mate-king::after{
+  content:"";
+  position:absolute;
+  z-index:4;
+  inset:7%;
+  border:2.5px solid rgba(255,255,255,.96);
+  border-radius:50%;
+  box-shadow:0 0 7px rgba(255,255,255,.95),0 0 18px rgba(255,75,85,.9),inset 0 0 9px rgba(255,255,255,.7);
+  pointer-events:none;
+  animation:mate-ring-wave 1.05s cubic-bezier(.12,.65,.2,1) 2 both;
+}
+#board.mate{animation:none!important;filter:none!important;}
+@keyframes check-radial-glow{
+  from{opacity:.72;filter:brightness(1)}
+  to{opacity:1;filter:brightness(1.22)}
+}
+@keyframes mate-orb-pulse{
+  0%{opacity:.78;filter:brightness(1);transform:scale(.94)}
+  55%{opacity:1;filter:brightness(1.45);transform:scale(1.04)}
+  100%{opacity:.9;filter:brightness(1.12);transform:scale(1)}
+}
+@keyframes mate-ring-wave{
+  0%{opacity:0;transform:scale(.16);border-width:4px}
+  18%{opacity:1}
+  100%{opacity:0;transform:scale(1.9);border-width:1px}
+}
+/* Hidden destination piece is revealed only when its moving clone finishes. */
+@media(prefers-reduced-motion:reduce){
+  .sq.chk::before,.sq.mate-king::before,.sq.mate-king::after{animation:none!important}
+}
