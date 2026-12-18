@@ -38,30 +38,36 @@
   var toastTimer = null;
   var autoplayTimer = null, autoplay = false;
   var pendingMoveAnimation = null, soundPool = Object.create(null);
+  function motionAllowed() {
+    if (S.animate === false) return false;
+    try { return !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+    catch (e) { return true; }
+  }
+  function motionScale() { return ({ fast: 0.65, normal: 1, slow: 1.6 })[S.animSpeed] || 1; }
   function playSound(name) { if(S.soundEnabled===false)return; try { var a=soundPool[name]; if(!a){a=new Audio('sounds/default/'+name+'.mp3');a.preload='auto';soundPool[name]=a;} a.volume=clamp(Number(S.soundVolume==null?62:S.soundVolume)/100,0,1);a.currentTime=0;var p=a.play();if(p&&p.catch)p.catch(function(){}); } catch(e){} }
   function animatePiece(fromRect,toRect,node,kind) {
-    if(!fromRect||!toRect||!node)return;
+    if(!motionAllowed()||!fromRect||!toRect||!node)return;
     var layer=document.createElement('div');layer.className='move-fx '+(kind||'moving-anim');
     layer.style.left=fromRect.left+'px';layer.style.top=fromRect.top+'px';
     layer.style.width=fromRect.width+'px';layer.style.height=fromRect.height+'px';
     var piece=node.cloneNode(true);piece.style.width='88%';piece.style.height='88%';piece.style.margin='auto';
     layer.appendChild(piece);document.body.appendChild(layer);
     var dx=toRect.left-fromRect.left,dy=toRect.top-fromRect.top;
-    var reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if(layer.animate&&!reduce){
+    var scale=motionScale();
+    if(layer.animate){
       layer.animate([
         {transform:'translate3d(0,0,0) scale(.96)',offset:0},
         {transform:'translate3d('+ (dx*.48) +'px,'+(dy*.48- Math.min(18,fromRect.height*.22))+'px,0) scale(1.13) rotate(-2deg)',offset:.48},
         {transform:'translate3d('+dx+'px,'+dy+'px,0) scale(1) rotate(0deg)',offset:1}
-      ],{duration:kind&&kind.indexOf('rook')>=0?330:410,easing:'cubic-bezier(.2,.78,.22,1)',fill:'forwards'});
+      ],{duration:Math.round((kind&&kind.indexOf('rook')>=0?330:410)*scale),easing:'cubic-bezier(.2,.78,.22,1)',fill:'forwards'});
     } else {
       layer.style.transition='transform .38s cubic-bezier(.2,.78,.22,1)';
       raf(function(){layer.style.transform='translate3d('+dx+'px,'+dy+'px,0) scale(1)';});
     }
-    setTimeout(function(){if(layer.parentNode)layer.parentNode.removeChild(layer);},460);
+    setTimeout(function(){if(layer.parentNode)layer.parentNode.removeChild(layer);},Math.round(470*motionScale()));
   }
   function animateCaptureShatter(rect,node) {
-    if(!rect||!node)return;
+    if(!motionAllowed()||!rect||!node)return;
     var layer=document.createElement('div');layer.className='capture-shatter';
     layer.style.left=rect.left+'px';layer.style.top=rect.top+'px';
     layer.style.width=rect.width+'px';layer.style.height=rect.height+'px';
@@ -83,13 +89,13 @@
       if(shard.animate)shard.animate([
         {transform:'translate3d(0,0,0) rotate(0deg) scale(1)',opacity:1,filter:'brightness(1)'},
         {transform:'translate3d('+v[0]+'px,'+v[1]+'px,0) rotate('+(i%2?34:-31)+'deg) scale(.72)',opacity:0,filter:'brightness(2) blur(2px)'}
-      ],{duration:570,delay:i*18,easing:'cubic-bezier(.16,.72,.24,1)',fill:'forwards'});
+      ],{duration:Math.round(570*motionScale()),delay:Math.round(i*18*motionScale()),easing:'cubic-bezier(.16,.72,.24,1)',fill:'forwards'});
     }
     document.body.appendChild(layer);
-    setTimeout(function(){if(layer.parentNode)layer.parentNode.removeChild(layer);},680);
+    setTimeout(function(){if(layer.parentNode)layer.parentNode.removeChild(layer);},Math.round(700*motionScale()));
   }
   function animatePendingMove() {
-    var m=pendingMoveAnimation;pendingMoveAnimation=null;if(!m)return;
+    var m=pendingMoveAnimation;pendingMoveAnimation=null;if(!m||!motionAllowed())return;
     if(m.capturedNode)animateCaptureShatter(m.capturedRect,m.capturedNode);
     animatePiece(m.fromRect,m.toRect,m.movingNode,'moving-anim');
     if(m.rook)animatePiece(m.rook.fromRect,m.rook.toRect,m.rook.node,'moving-anim rook-anim');
@@ -115,7 +121,7 @@
   try { cores = A ? Number(A.cores()) || 4 : (navigator.hardwareConcurrency || 4); } catch (e) { /* default */ }
 
   var DEF = {
-    multipv: 1, threads: Math.max(1, cores), hash: 256, soundEnabled: true, soundVolume: 62,
+    multipv: 1, threads: Math.max(1, cores), hash: 256, soundEnabled: true, soundVolume: 62, animate: true, animSpeed: 'normal',
     limitMode: 'inf', limitDepth: 99, limitTime: 3600, reviewDepth: 18,
     play: { on: false, color: 'w', limitStrength: true, elo: 1500, skill: 10, mode: 'time', time: 1000, depth: 10 },
     opts: {}, flip: false, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', moveClassification: true, liveAnalysis: true, hideBrilliant: false, hideGreat: false, hideBook: false
@@ -1536,6 +1542,8 @@
       renderBoard();
     })));
     sV.appendChild(field('Volume sound effect', 'Atur kekuatan suara efek (0–100%)', mkRange(clamp(Number(S.soundVolume==null?62:S.soundVolume),0,100), 0, 100, 1, function(v){return v+'%';}, function(v){S.soundVolume=v;saveSettings();} )));
+    sV.appendChild(field('Animasi gerak bidak', 'Aktifkan atau matikan animasi perpindahan, tangkapan, rokade, dan promosi.', mkSwitch(S.animate !== false, function(v){S.animate=v;saveSettings();} )));
+    sV.appendChild(field('Kecepatan animasi', 'Cepat, normal, atau lambat.', mkSelect([['fast','Cepat'],['normal','Normal'],['slow','Lambat']], S.animSpeed || 'normal', function(v){S.animSpeed=v;saveSettings();} )));
     sV.appendChild(field('Panah langkah', null, mkSwitch(S.arrows, function (v) { S.arrows = v; saveSettings(); renderArrows(); })));
     sV.appendChild(field('Mode panah', 'Top Lanjutan = langkah terbaik selanjutnya · Top Alternatif = langkah terbaik di posisi sebelumnya', mkSelect([['continuation','Top Lanjutan'],['alternative','Top Alternatif']], S.arrowMode, function(v){S.arrowMode=v;settingChanged(true);})));
     sV.appendChild(field('Sembunyikan Brilliant', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideBrilliant, function(v){S.hideBrilliant=v;saveSettings();renderBoard();renderReview();})));
