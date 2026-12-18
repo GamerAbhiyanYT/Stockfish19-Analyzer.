@@ -204,3 +204,36 @@ details.sect summary { cursor: pointer; font-weight: 600; padding-bottom: 10px; 
 .report-count-value.best,.report-count-value.excellent,.report-count-value.good {color:#8acb75}
 .report-count-value.book {color:#d9b28e}.report-count-value.inaccuracy {color:#f2cf46}
 .report-count-value.mistake {color:#f5a15f}.report-count-value.miss {color:#f47c79}.report-count-value.blunder {color:#ff5148}
+
+/* Animasi papan */
+.move-fx{position:fixed;z-index:60;display:flex;align-items:center;justify-content:center;pointer-events:none;transition:transform .24s cubic-bezier(.2,.75,.25,1);filter:drop-shadow(0 5px 5px rgba(0,0,0,.45))}.move-fx .pc{position:relative;display:block;flex:none}.captured-anim{animation:piece-captured .26s ease-out forwards}.rook-anim{transition-duration:.27s}.promotion-pop{animation:promotion-pop .32s cubic-bezier(.2,1.6,.4,1)}.move-arrival{animation:square-arrival .34s ease-out}.sq.chk{animation:check-pulse .95s ease-in-out infinite alternate}#board.mate{animation:mate-flash .7s ease-out 2}@keyframes piece-captured{to{opacity:0;transform:scale(.18) rotate(24deg);filter:blur(3px)}}@keyframes promotion-pop{0%{transform:scale(.4);filter:brightness(2)}65%{transform:scale(1.18)}100%{transform:scale(1);filter:brightness(1)}}@keyframes square-arrival{0%{filter:brightness(1.7)}100%{filter:brightness(1)}}@keyframes check-pulse{from{filter:brightness(1)}to{filter:brightness(1.55)}}@keyframes mate-flash{0%,100%{filter:brightness(1)}50%{filter:brightness(1.55)}}@media(prefers-reduced-motion:reduce){.move-fx,.promotion-pop,.move-arrival,.sq.chk,#board.mate{animation:none!important;transition:none!important}}
+
+/* Drag feel, capture shatter, check flash, promotion sparkle, and playback controls */
+#controls button{max-width:none;min-width:0;flex:1;padding:6px 2px;font-size:clamp(13px,3.6vw,18px);white-space:nowrap}#controls #bPlay{background:var(--accent2);color:#04140c;font-weight:900}#controls #bPlay.playing{background:#b9473f;color:#fff}
+#ghost .pc{transition:transform .16s cubic-bezier(.2,1.7,.4,1),filter .16s;transform:scale(1);filter:drop-shadow(0 5px 5px rgba(0,0,0,.35))}#ghost.drag-active .pc{transform:scale(1.22) rotate(-3deg);filter:drop-shadow(0 9px 9px rgba(0,0,0,.55)) brightness(1.08)}
+.move-fx.moving-anim{transition:transform .38s cubic-bezier(.18,.9,.25,1.18)}.move-fx.moving-anim .pc{animation:piece-land .38s cubic-bezier(.18,.9,.25,1.18)}
+.move-fx.captured-anim{z-index:61;animation:glass-shatter .58s cubic-bezier(.2,.75,.2,1) forwards;filter:drop-shadow(0 0 7px rgba(255,255,255,.8))}
+@keyframes piece-land{0%{transform:scale(1.22) rotate(-3deg)}65%{transform:scale(.94) rotate(1deg)}100%{transform:scale(1) rotate(0)}}
+@keyframes glass-shatter{0%{opacity:1;transform:scale(1);filter:brightness(1)}25%{opacity:1;transform:scale(1.16) rotate(5deg);filter:brightness(2)}65%{opacity:.7;transform:scale(1.28) rotate(16deg);clip-path:polygon(0 0,45% 8%,100% 0,88% 45%,100% 100%,52% 86%,0 100%,12% 48%)}100%{opacity:0;transform:scale(.72) rotate(28deg);filter:blur(5px);clip-path:polygon(0 0,100% 0,100% 100%,0 100%)}}
+.sq.chk::before{animation:check-flash .52s ease-out 1;background:radial-gradient(circle,rgba(255,255,255,.96) 0%,rgba(255,70,70,.9) 35%,rgba(220,0,0,.62) 64%,rgba(169,0,0,0) 78%)}
+@keyframes check-flash{0%{opacity:0;filter:brightness(2.5)}22%{opacity:1}58%{opacity:.85}100%{opacity:.2}}
+.promotion-stars{position:absolute;z-index:8;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;text-shadow:0 0 5px #fff,0 0 12px #ffeaa0;font-size:clamp(16px,4vw,30px);letter-spacing:1px;pointer-events:none;animation:star-burst .82s ease-out forwards}
+@keyframes star-burst{0%{opacity:0;transform:scale(.15) rotate(-25deg)}35%{opacity:1;transform:scale(1.25) rotate(8deg)}100%{opacity:0;transform:scale(1.7) rotate(28deg)}}
+
+
+/* Refined motion pass: lifted drag, spring landing, true multi-shard capture, and starburst promotion */
+#ghost{will-change:left,top,transform;filter:drop-shadow(0 10px 12px rgba(0,0,0,.42));}
+#ghost .pc{transform-origin:50% 62%;transition:transform .14s cubic-bezier(.2,1.65,.35,1),filter .14s;}
+#ghost.drag-active .pc{transform:scale(1.27) rotate(-4deg);filter:brightness(1.12) drop-shadow(0 5px 4px rgba(0,0,0,.35));}
+.move-fx{will-change:transform;backface-visibility:hidden;contain:layout paint;}
+.move-fx .pc{transform-origin:50% 68%;filter:drop-shadow(0 5px 3px rgba(0,0,0,.3));}
+.capture-shatter{position:fixed;z-index:63;pointer-events:none;display:block;filter:drop-shadow(0 2px 6px rgba(255,255,255,.48));}
+.capture-shard{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;will-change:transform,opacity;backface-visibility:hidden;}
+.capture-shard .pc{display:block;position:relative;width:100%;height:100%;background-repeat:no-repeat;}
+.sq.move-arrival::after{content:"";position:absolute;inset:8%;border:2px solid rgba(255,255,255,.72);border-radius:50%;pointer-events:none;animation:arrival-ring .42s ease-out forwards;}
+@keyframes arrival-ring{0%{opacity:.9;transform:scale(.35)}100%{opacity:0;transform:scale(1.45)}}
+.promotion-stars{gap:2px;overflow:visible;}
+.promotion-star{font-style:normal;position:absolute;color:#fff;text-shadow:0 0 5px #fff,0 0 13px #fff,0 0 22px #ffeaa0;font-size:clamp(14px,4vw,27px);animation:star-particle .82s cubic-bezier(.12,.7,.2,1) forwards;animation-delay:calc(var(--star-index)*24ms);}
+.promotion-star:nth-child(1){--sx:-24px;--sy:-22px}.promotion-star:nth-child(2){--sx:22px;--sy:-26px}.promotion-star:nth-child(3){--sx:-27px;--sy:18px}.promotion-star:nth-child(4){--sx:26px;--sy:20px}.promotion-star:nth-child(5){--sx:0px;--sy:-34px}
+@keyframes star-particle{0%{opacity:0;transform:translate(0,0) scale(.15) rotate(-35deg)}25%{opacity:1;transform:translate(calc(var(--sx)*.45),calc(var(--sy)*.45)) scale(1.2) rotate(12deg)}100%{opacity:0;transform:translate(var(--sx),var(--sy)) scale(.35) rotate(65deg)}}
+@media(prefers-reduced-motion:reduce){.capture-shard,.promotion-star,.sq.move-arrival::after{animation:none!important}.move-fx{transition:none!important}}
