@@ -37,128 +37,185 @@
 
   var toastTimer = null;
   var autoplayTimer = null, autoplay = false;
-  var pendingMoveAnimation = null, soundPool = Object.create(null);
+  var soundPool = Object.create(null);
   function motionAllowed() {
     if (S.animate === false) return false;
     try { return !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
     catch (e) { return true; }
   }
   function motionScale() { return ({ fast: 0.65, normal: 1, slow: 1.6 })[S.animSpeed] || 1; }
-  function playSound(name) { if(S.soundEnabled===false)return; try { var a=soundPool[name]; if(!a){a=new Audio('sounds/default/'+name+'.mp3');a.preload='auto';soundPool[name]=a;} a.volume=clamp(Number(S.soundVolume==null?62:S.soundVolume)/100,0,1);a.currentTime=0;var p=a.play();if(p&&p.catch)p.catch(function(){}); } catch(e){} }
-  function animatePiece(fromRect,toRect,node,kind,targetNode) {
-    if(!motionAllowed()||!fromRect||!toRect||!node)return 0;
-    var layer=document.createElement('div');layer.className='move-fx '+(kind||'moving-anim');
-    layer.style.left=fromRect.left+'px';layer.style.top=fromRect.top+'px';
-    layer.style.width=fromRect.width+'px';layer.style.height=fromRect.height+'px';
-    var piece=node.cloneNode(true);piece.style.width='88%';piece.style.height='88%';piece.style.margin='auto';
-    layer.appendChild(piece);document.body.appendChild(layer);
-    var finished=false,scale=motionScale();
-    /* Hitung animasi aktif per node agar animasi beruntun tidak memunculkan ghost
-       atau meninggalkan bidak tujuan dalam keadaan tersembunyi. */
-    if(targetNode){
-      if(!targetNode._moveAnimHideCount){
-        targetNode._moveAnimOldOpacity=targetNode.style.opacity;
-        targetNode._moveAnimOldPointerEvents=targetNode.style.pointerEvents;
-      }
-      targetNode._moveAnimHideCount=(targetNode._moveAnimHideCount||0)+1;
-      targetNode.style.opacity='0';targetNode.style.pointerEvents='none';
-    }
-    function finish(){
-      if(finished)return;finished=true;
-      if(layer.parentNode)layer.parentNode.removeChild(layer);
-      if(targetNode){
-        targetNode._moveAnimHideCount=Math.max(0,(targetNode._moveAnimHideCount||1)-1);
-        if(!targetNode._moveAnimHideCount){
-          targetNode.style.opacity=targetNode._moveAnimOldOpacity||'';
-          targetNode.style.pointerEvents=targetNode._moveAnimOldPointerEvents||'';
-          delete targetNode._moveAnimOldOpacity;
-          delete targetNode._moveAnimOldPointerEvents;
-        }
-      }
-    }
-    var dx=toRect.left-fromRect.left,dy=toRect.top-fromRect.top;
-    var duration=Math.round((kind&&kind.indexOf('rook')>=0?330:410)*scale);
-    var tilt=clamp((dx/Math.max(1,fromRect.width))*3.6,-4.5,4.5);
-    if(layer.animate){
-      var animation=layer.animate([
-        {transform:'translate3d(0,0,0) scale(.96) rotate(0deg)',offset:0},
-        {transform:'translate3d('+ (dx*.28) +'px,'+(dy*.28- Math.min(12,fromRect.height*.14))+'px,0) scale(1.08) rotate('+tilt+'deg)',offset:.28},
-        {transform:'translate3d('+ (dx*.72) +'px,'+(dy*.72- Math.min(8,fromRect.height*.08))+'px,0) scale(1.1) rotate('+tilt+'deg)',offset:.72},
-        {transform:'translate3d('+dx+'px,'+dy+'px,0) scale(1) rotate(0deg)',offset:1}
-      ],{duration:duration,easing:'cubic-bezier(.2,.78,.22,1)',fill:'forwards'});
-      animation.onfinish=finish;animation.oncancel=finish;
-    } else {
-      layer.style.transition='transform '+Math.round(duration*.42)+'ms cubic-bezier(.2,.78,.22,1)';
-      raf(function(){
-        layer.style.transform='translate3d('+(dx*.42)+'px,'+(dy*.42-Math.min(10,fromRect.height*.12))+'px,0) scale(1.08) rotate('+tilt+'deg)';
-        setTimeout(function(){
-          layer.style.transition='transform '+Math.round(duration*.58)+'ms cubic-bezier(.2,.78,.22,1)';
-          layer.style.transform='translate3d('+dx+'px,'+dy+'px,0) scale(1) rotate(0deg)';
-        },Math.round(duration*.42));
-      });
-      setTimeout(finish,duration+50);
-    }
-    return duration;
+  /* ===================== SUARA (WebAudio: bisa diperkeras > 100%, tanpa jeda dekode) ===================== */
+  var actx = null, abuf = Object.create(null), aloading = false, amaster = null;
+  function audioCtx() {
+    if (actx) return actx;
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      actx = new AC({ latencyHint: 'interactive' });
+      var comp = actx.createDynamicsCompressor();          // limiter lunak: gain besar tanpa pecah/clipping
+      comp.threshold.value = -9; comp.knee.value = 5; comp.ratio.value = 14; comp.attack.value = 0.001; comp.release.value = 0.09;
+      amaster = actx.createGain(); amaster.connect(comp); comp.connect(actx.destination);
+    } catch (e) { actx = null; }
+    return actx;
   }
-  function animateCaptureShatter(rect,node) {
-    if(!motionAllowed()||!rect||!node)return;
-    var layer=document.createElement('div');layer.className='capture-shatter';
-    layer.style.left=rect.left+'px';layer.style.top=rect.top+'px';
-    layer.style.width=rect.width+'px';layer.style.height=rect.height+'px';
-    var clips=[
-      'polygon(0 0,52% 0,42% 48%,0 42%)',
-      'polygon(52% 0,100% 0,100% 48%,42% 48%)',
-      'polygon(0 42%,42% 48%,50% 100%,0 100%)',
-      'polygon(42% 48%,100% 48%,100% 100%,50% 100%)',
-      'polygon(52% 0,72% 20%,42% 48%,42% 0)',
-      'polygon(42% 48%,72% 20%,100% 48%,100% 72%)'
-    ];
-    var vectors=[[-19,-22],[20,-19],[-22,17],[22,20],[2,-28],[28,2]];
-    for(var i=0;i<clips.length;i++){
-      var shard=document.createElement('div');shard.className='capture-shard';
-      shard.style.clipPath=clips[i];
-      var p=node.cloneNode(true);p.style.width='100%';p.style.height='100%';shard.appendChild(p);
-      layer.appendChild(shard);
-      var v=vectors[i];
-      if(shard.animate)shard.animate([
-        {transform:'translate3d(0,0,0) rotate(0deg) scale(1)',opacity:1,filter:'brightness(1)'},
-        {transform:'translate3d('+v[0]+'px,'+v[1]+'px,0) rotate('+(i%2?34:-31)+'deg) scale(.72)',opacity:0,filter:'brightness(2) blur(2px)'}
-      ],{duration:Math.round(570*motionScale()),delay:Math.round(i*18*motionScale()),easing:'cubic-bezier(.16,.72,.24,1)',fill:'forwards'});
+  // Volume 0-100% -> penguat 0-4x (100% = +12 dB di atas file; limiter menjaga puncaknya).
+  function soundGain() { return clamp(Number(S.soundVolume == null ? 62 : S.soundVolume), 0, 100) / 100 * 4; }
+  function warmSounds() {
+    var c = audioCtx();
+    if (!c || !window.SOUND_B64) return;
+    try { if (c.state === 'suspended' && c.resume) c.resume(); } catch (e) { /* abaikan */ }
+    if (aloading) return;
+    aloading = true;
+    Object.keys(window.SOUND_B64).forEach(function (name) {
+      if (abuf[name]) return;
+      try {
+        var bin = atob(window.SOUND_B64[name]), u8 = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        var ok = function (b) { abuf[name] = b; };
+        var p = c.decodeAudioData(u8.buffer, ok, function () { /* pakai cadangan */ });
+        if (p && p.catch) p.catch(function () {});
+      } catch (e) { /* abaikan */ }
+    });
+  }
+  ['pointerdown', 'touchstart', 'keydown'].forEach(function (ev) { document.addEventListener(ev, warmSounds, { passive: true }); });
+  function playSound(name) {
+    if (S.soundEnabled === false) return;
+    var c = actx, b = abuf[name];
+    if (c && b) {
+      try {
+        if (c.state === 'suspended' && c.resume) c.resume();
+        var src = c.createBufferSource(); src.buffer = b; src.connect(amaster);
+        amaster.gain.value = soundGain();
+        src.start(0);
+        return;
+      } catch (e) { /* jatuh ke cadangan */ }
+    }
+    try {                                                    // cadangan: elemen audio (maks. 100%)
+      var a = soundPool[name];
+      if (!a) { a = new Audio('sounds/default/' + name + '.mp3'); a.preload = 'auto'; soundPool[name] = a; }
+      a.volume = clamp(Number(S.soundVolume == null ? 62 : S.soundVolume) / 100, 0, 1);
+      a.currentTime = 0;
+      var p = a.play(); if (p && p.catch) p.catch(function () {});
+    } catch (e) { /* abaikan */ }
+    warmSounds();
+  }
+
+  /* ===================== ANIMASI GERAK BIDAK =====================
+   * Prinsip "mulus seperti mentega" di WebView:
+   *  - HANYA transform & opacity (jalan di thread compositor, tetap 60fps walau thread utama sibuk).
+   *    Tidak ada filter/drop-shadow/blur yang dianimasikan (itu memaksa repaint tiap frame).
+   *  - Bidak asli yang digeser (teknik FLIP): tidak ada klon/overlay, tidak ada bidak yang disembunyikan lalu muncul.
+   *  - Easing easeOutQuint: cepat di awal, mendarat lembut; durasi sesuai jarak.
+   *  - Pekerjaan berat (daftar langkah, panah, mesin) ditunda sampai animasi selesai (lihat afterChange). */
+  var shownBoard = null;          // papan yang terakhir digambar (untuk membandingkan langkah)
+  var moveHint = null;            // diisi playMove: {from,to,isFromDrag,tilt,promo}
+  var animBusyUntil = 0;          // sampai kapan animasi papan masih berjalan (ms, performance.now)
+  var lastAnimMs = 0;
+  var EASE_MOVE = 'cubic-bezier(.22,1,.36,1)';
+  function nowMs() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
+  function boardAnimating() { return nowMs() < animBusyUntil; }
+  function whenBoardIdle(fn) {
+    var wait = animBusyUntil - nowMs();
+    if (wait <= 0) fn(); else setTimeout(function () { whenBoardIdle(fn); }, wait + 8);
+  }
+  function animateCaptureShatter(rect, node, k) {
+    var layer = document.createElement('div'); layer.className = 'capture-shatter';
+    layer.style.left = rect.left + 'px'; layer.style.top = rect.top + 'px';
+    layer.style.width = rect.width + 'px'; layer.style.height = rect.height + 'px';
+    var clips = ['polygon(0 0,52% 0,42% 48%,0 42%)', 'polygon(52% 0,100% 0,100% 48%,42% 48%)', 'polygon(0 42%,42% 48%,50% 100%,0 100%)',
+      'polygon(42% 48%,100% 48%,100% 100%,50% 100%)', 'polygon(52% 0,72% 20%,42% 48%,42% 0)', 'polygon(42% 48%,72% 20%,100% 48%,100% 72%)'];
+    var vectors = [[-19, -22], [20, -19], [-22, 17], [22, 20], [2, -28], [28, 2]];
+    for (var i = 0; i < clips.length; i++) {
+      var shard = document.createElement('div'); shard.className = 'capture-shard';
+      shard.style.clipPath = clips[i];
+      var p = node.cloneNode(true); p.style.width = '100%'; p.style.height = '100%'; p.style.position = 'relative'; p.style.zIndex = '';
+      shard.appendChild(p); layer.appendChild(shard);
+      var v = vectors[i];
+      if (shard.animate) shard.animate([
+        { transform: 'translate3d(0,0,0) rotate(0deg) scale(1)', opacity: 1 },
+        { transform: 'translate3d(' + v[0] + 'px,' + v[1] + 'px,0) rotate(' + (i % 2 ? 34 : -31) + 'deg) scale(.7)', opacity: 0 }
+      ], { duration: Math.round(460 * k), delay: Math.round(i * 14 * k), easing: 'cubic-bezier(.16,.72,.24,1)', fill: 'forwards' });
     }
     document.body.appendChild(layer);
-    setTimeout(function(){if(layer.parentNode)layer.parentNode.removeChild(layer);},Math.round(700*motionScale()));
+    setTimeout(function () { if (layer.parentNode) layer.parentNode.removeChild(layer); }, Math.round(620 * k) + 60);
   }
-  function animatePendingMove() {
-    var m=pendingMoveAnimation;pendingMoveAnimation=null;
-    if(!m)return;
-    if(!motionAllowed())return;
-    if(m.capturedNode)animateCaptureShatter(m.capturedRect,m.capturedNode);
-    var to=sqEls[m.to],target=to&&to.querySelector('.pc');
-    var moveDuration=0;
-    if(m.isFromDrag){
-      if(target&&m.dragTilt){
-        target.style.transition='transform 170ms cubic-bezier(.2,.75,.25,1)';
-        target.style.transform='rotate('+m.dragTilt+'deg)';
-        raf(function(){target.style.transform='rotate(0deg)';});
-        setTimeout(function(){if(target){target.style.transition='';target.style.transform='';}},210);
+  function sqDistance(a, b) { return Math.max(Math.abs((a & 7) - (b & 7)), Math.abs((a >> 3) - (b >> 3))); }
+  // Bandingkan papan yang terakhir tampil dengan papan baru -> satu langkah (<=4 petak berubah).
+  function planAnim(prev, next) {
+    var diff = [], vanished = [], appeared = [], usedV = {}, usedA = {}, moves = [], i;
+    for (i = 0; i < 64; i++) if (prev[i] !== next[i]) { diff.push(i); if (prev[i]) vanished.push(i); if (next[i]) appeared.push(i); }
+    if (!diff.length || diff.length > 4) return null;
+    function nearest(a, match) {
+      var best = -1, dist = 99;
+      vanished.forEach(function (v) { if (!usedV[v] && match(v)) { var d = sqDistance(v, a); if (d < dist) { dist = d; best = v; } } });
+      return best;
+    }
+    appeared.forEach(function (a) {
+      var v = nearest(a, function (x) { return prev[x] === next[a]; });
+      if (v >= 0) { usedV[v] = usedA[a] = true; moves.push({ from: v, to: a, code: next[a] }); }
+    });
+    appeared.forEach(function (a) {
+      if (usedA[a]) return;
+      var v = nearest(a, function (x) { return C.typeOf(prev[x]) === C.P && C.colorOf(prev[x]) === C.colorOf(next[a]); });
+      if (v >= 0) { usedV[v] = usedA[a] = true; moves.push({ from: v, to: a, code: next[a], promo: true }); }
+    });
+    return { moves: moves, out: vanished.filter(function (v) { return !usedV[v]; }), inn: appeared.filter(function (a) { return !usedA[a]; }) };
+  }
+  function runAnimations(plan, origins, nodes, hint) {
+    var k = motionScale(), maxDur = 0, promoTo = -1;
+    plan.moves.forEach(function (m) {
+      var dst = nodes[m.to], o = origins[m.from];
+      if (!dst || !o || !dst.animate) return;
+      if (m.promo) promoTo = m.to;
+      var dropped = !!(hint && hint.isFromDrag && hint.to === m.to);
+      var dur;
+      if (dropped) {                                       // bidak yang diseret: sudah di bawah jari, cukup "mendarat"
+        dur = Math.round(170 * k);
+        dst.style.willChange = 'transform';
+        var d = dst.animate([{ transform: 'translate3d(0,0,0) rotate(' + ((hint.tilt || 0) * 0.6) + 'deg) scale(1.14)' }, { transform: 'translate3d(0,0,0) rotate(0deg) scale(1)' }],
+          { duration: dur, easing: EASE_MOVE });
+        d.onfinish = d.oncancel = function () { dst.style.willChange = ''; };
+        maxDur = Math.max(maxDur, dur);
+        return;
       }
-    } else {
-      moveDuration=animatePiece(m.fromRect,m.toRect,m.movingNode,'moving-anim',target);
-    }
-    if(m.rook&&!m.isFromDrag){
-      var rookTo=m.to>m.from?m.from+1:m.from-1;
-      var rookTarget=sqEls[rookTo]&&sqEls[rookTo].querySelector('.pc');
-      animatePiece(m.rook.fromRect,m.rook.toRect,m.rook.node,'moving-anim rook-anim',rookTarget);
-    }
-    if(to){to.classList.add('move-arrival');setTimeout(function(){to.classList.remove('move-arrival');},Math.max(420,moveDuration+40));}
-    if(m.promo)setTimeout(function(){
-      var p=sqEls[m.to].querySelector('.pc');
-      if(p){p.classList.add('promotion-pop');}
-      var fx=h('span','promotion-stars');
-      ['✦','✧','✦','✧','✦'].forEach(function(mark,n){var star=h('i','promotion-star',mark);star.style.setProperty('--star-index',n);fx.appendChild(star);});
-      sqEls[m.to].appendChild(fx);
-      setTimeout(function(){if(fx.parentNode)fx.parentNode.removeChild(fx);},950);
-    },Math.max(330,moveDuration+30));
+      var r = dst.getBoundingClientRect();
+      var dx = (o.left + o.width / 2) - (r.left + r.width / 2), dy = (o.top + o.height / 2) - (r.top + r.height / 2);
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+      var dist = Math.max(1, sqDistance(m.from, m.to));
+      dur = Math.round((190 + 26 * Math.min(dist, 7)) * k);
+      dst.style.willChange = 'transform'; dst.style.zIndex = '25';
+      var a = dst.animate([
+        { transform: 'translate3d(' + dx + 'px,' + dy + 'px,0) scale(1.08)' },
+        { transform: 'translate3d(0,0,0) scale(1)' }
+      ], { duration: dur, easing: EASE_MOVE });
+      var done = function () { dst.style.willChange = ''; dst.style.zIndex = ''; };
+      a.onfinish = a.oncancel = done;
+      maxDur = Math.max(maxDur, dur);
+    });
+    plan.out.forEach(function (q) {                        // bidak dimakan: pecah tepat saat penyerang tiba
+      var node = nodes['out' + q];
+      if (!node) return;
+      var rect = node.getBoundingClientRect(), delay = Math.round(maxDur * 0.42);
+      setTimeout(function () {
+        if (!node.parentNode) return;
+        node.parentNode.removeChild(node);
+        if (rect.width) animateCaptureShatter(rect, node, k);
+      }, delay);
+      maxDur = Math.max(maxDur, delay + Math.round(520 * k));
+    });
+    plan.inn.forEach(function (q) {                        // bidak muncul kembali (batal langkah)
+      var n = nodes[q];
+      if (n && n.animate) n.animate([{ opacity: 0, transform: 'scale(.7)' }, { opacity: 1, transform: 'scale(1)' }],
+        { duration: Math.round(Math.max(maxDur * 0.8, 220)), easing: 'ease-out' });
+    });
+    if (promoTo >= 0) setTimeout(function () {
+      var sqE = sqEls[promoTo], fx = h('span', 'promotion-stars');
+      ['✦', '✧', '✦', '✧', '✦'].forEach(function (mark, n) { var star = h('i', 'promotion-star', mark); star.style.setProperty('--star-index', n); fx.appendChild(star); });
+      sqE.appendChild(fx);
+      setTimeout(function () { if (fx.parentNode) fx.parentNode.removeChild(fx); }, 950);
+    }, Math.max(240, maxDur - 80));
+    lastAnimMs = maxDur;
+    animBusyUntil = nowMs() + maxDur + 30;
   }
   function toast(msg, ms) {
     var t = $('#toast');
@@ -287,60 +344,6 @@
     return -1;
   }
 
-  /* Animasi berbasis perbedaan posisi untuk navigasi riwayat (maju/mundur). */
-  var shownBoard = null;
-  function sqDistance(a,b) { return Math.max(Math.abs((a & 7)-(b & 7)), Math.abs((a >> 3)-(b >> 3))); }
-  function planHistoryAnimation(prev,next) {
-    var diff=[], vanished=[], appeared=[], usedV={}, usedA={}, moves=[];
-    for(var i=0;i<64;i++) if(prev[i]!==next[i]) { diff.push(i); if(prev[i])vanished.push(i); if(next[i])appeared.push(i); }
-    if(!diff.length || diff.length>4) return null;
-    function nearest(a,match) {
-      var best=-1,dist=99;
-      vanished.forEach(function(v){if(!usedV[v]&&match(v)){var d=sqDistance(v,a);if(d<dist){dist=d;best=v;}}});
-      return best;
-    }
-    appeared.forEach(function(a){
-      var v=nearest(a,function(x){return prev[x]===next[a];});
-      if(v>=0){usedV[v]=usedA[a]=true;moves.push({from:v,to:a,code:next[a]});}
-    });
-    appeared.forEach(function(a){
-      if(usedA[a])return;
-      var v=nearest(a,function(x){return C.typeOf(prev[x])===C.P&&C.colorOf(prev[x])===C.colorOf(next[a]);});
-      if(v>=0){usedV[v]=usedA[a]=true;moves.push({from:v,to:a,code:next[a],promo:true});}
-    });
-    return {moves:moves,out:vanished.filter(function(v){return !usedV[v];}),inn:appeared.filter(function(a){return !usedA[a];})};
-  }
-  function runHistoryAnimation(plan,origins,nodes) {
-    var speed=motionScale(),maxDuration=0;
-    plan.moves.forEach(function(m){
-      var dst=nodes[m.to],origin=origins[m.from];
-      if(!dst||!origin||!dst.animate)return;
-      var rect=dst.getBoundingClientRect(),dx=origin.left-rect.left,dy=origin.top-rect.top;
-      if(!dx&&!dy)return;
-      var dist=Math.max(1,sqDistance(m.from,m.to)),duration=Math.round(clamp(150+36*dist,170,400)*speed);
-      var knight=C.typeOf(m.code)===C.N;
-      var frames=[{transform:'translate('+dx+'px,'+dy+'px) scale(1)',filter:'drop-shadow(0 0 0 rgba(0,0,0,0))'}];
-      frames.push({offset:.52,transform:'translate('+(dx*.48)+'px,'+(dy*.48)+'px) scale('+(knight?1.2:1.09)+')',filter:'drop-shadow(0 4px 3px rgba(0,0,0,.35))'});
-      frames.push({transform:'translate(0,0) scale(1)',filter:'drop-shadow(0 0 0 rgba(0,0,0,0))'});
-      dst.style.zIndex='25';
-      var animation=dst.animate(frames,{duration:duration,easing:'cubic-bezier(.22,.8,.3,1)'});
-      var clean=function(){dst.style.zIndex='';};
-      animation.onfinish=clean;animation.oncancel=clean;
-      maxDuration=Math.max(maxDuration,duration);
-      if(m.promo)dst.classList.add('promotion-pop');
-    });
-    plan.out.forEach(function(q){
-      var node=nodes['out'+q];if(!node||!node.animate)return;
-      var a=node.animate([{opacity:1,transform:'scale(1)'},{opacity:1,offset:.5},{opacity:0,transform:'scale(.65)'}],
-        {duration:Math.max(190,Math.round((maxDuration*.55+100)*speed)),easing:'ease-in'});
-      a.onfinish=a.oncancel=function(){if(node.parentNode)node.parentNode.removeChild(node);};
-    });
-    plan.inn.forEach(function(q){
-      var node=nodes[q];if(node&&node.animate)node.animate([{opacity:0,transform:'scale(.65)'},{opacity:1,transform:'scale(1)'}],
-        {duration:Math.max(200,Math.round(Math.max(maxDuration*.8,220)*speed)),easing:'ease-out'});
-    });
-  }
-
   function renderBoard() {
     var pos = game.pos, last = game.index > 0 ? game.moves[game.index - 1] : null;
     var chk = pos.inCheck() ? kingSquare(pos, pos.turn) : -1;
@@ -348,11 +351,10 @@
     for (var i = 0; i < selMoves.length; i++) dests[selMoves[i].to] = selMoves[i].flags & C.F_CAP ? 2 : 1;
     var isMate=!!game.status()&&pos.inCheck();
     boardEl.classList.toggle('mate',isMate);
-    var nextBoard=Array.prototype.slice.call(pos.board,0,64), plan=null, origins={}, nodes={};
-    /* Jangan gandakan animasi input pemain: langkah langsung tetap memakai animasi overlay yang ada. */
-    if(shownBoard && !pendingMoveAnimation && motionAllowed()) {
+    var nextBoard=Array.prototype.slice.call(pos.board,0,64), plan=null, origins={}, nodes={}, hint=moveHint; moveHint=null;
+    if(shownBoard && motionAllowed()) {
       try {
-        plan=planHistoryAnimation(shownBoard,nextBoard);
+        plan=planAnim(shownBoard,nextBoard);
         if(plan) plan.moves.forEach(function(m){
           var oldNode=sqEls[m.from].querySelector('.pc:not(.pc-out)');
           origins[m.from]=(oldNode||sqEls[m.from]).getBoundingClientRect();
@@ -397,7 +399,7 @@
           sqEls[game.moves[game.index - 1].to].appendChild(badge); }
       }
     }
-    if(plan) { try { runHistoryAnimation(plan,origins,nodes); } catch(e) { /* animasi tidak boleh merusak papan */ } }
+    if(plan) { try { runAnimations(plan,origins,nodes,hint); } catch(e) { /* animasi tidak boleh merusak papan */ } }
     shownBoard=nextBoard;
   }
 
@@ -461,14 +463,11 @@
   });
 
   function playMove(m, soundKind, isFromDrag, dragTilt) {
-    var fromEl=sqEls[m.from],moving=fromEl.querySelector('.pc'),piece=game.pos.board[m.from];
-    var capturedSq=m.to;if(m.flags&C.F_EP)capturedSq=m.to+(C.colorOf(piece)===0?-8:8);
-    var capEl=sqEls[capturedSq],capNode=capEl&&capEl.querySelector('.pc');
-    pendingMoveAnimation={from:m.from,to:m.to,isFromDrag:!!isFromDrag,dragTilt:Number(dragTilt)||0,fromRect:fromEl.getBoundingClientRect(),toRect:sqEls[m.to].getBoundingClientRect(),movingNode:moving?moving.cloneNode(true):pieceNode(piece),capturedNode:capNode?capNode.cloneNode(true):null,capturedRect:capEl?capEl.getBoundingClientRect():null,promo:!!m.promo};
-    if(m.flags&C.F_CASTLE){var rookFrom=m.to>m.from?m.from+3:m.from-4,rookTo=m.to>m.from?m.from+1:m.from-1,rookEl=sqEls[rookFrom],rookNode=rookEl&&rookEl.querySelector('.pc');if(rookNode)pendingMoveAnimation.rook={fromRect:rookEl.getBoundingClientRect(),toRect:sqEls[rookTo].getBoundingClientRect(),node:rookNode.cloneNode(true)};}
+    var isCap=!!(m.flags&(C.F_CAP|C.F_EP));
+    moveHint={from:m.from,to:m.to,isFromDrag:!!isFromDrag,tilt:Number(dragTilt)||0,promo:!!m.promo};
     game.play(m);var st=game.status();
     if(st){if(game.pos.inCheck()){playSound('move-check');setTimeout(function(){playSound('game-end');},230);}else playSound('game-end');}
-    else if(game.pos.inCheck())playSound('move-check');else if(m.promo)playSound('promote');else if(m.flags&C.F_CASTLE)playSound('castle');else if(pendingMoveAnimation.capturedNode)playSound('capture');else playSound(soundKind||'move-self');
+    else if(game.pos.inCheck())playSound('move-check');else if(m.promo)playSound('promote');else if(m.flags&C.F_CASTLE)playSound('castle');else if(isCap)playSound('capture');else playSound(soundKind||'move-self');
     afterChange();
   }
 
@@ -905,7 +904,7 @@
     }
     if (any && !regradeQueued) {
       regradeQueued = true;
-      raf(function () { regradeQueued = false; renderBoard(); renderMoves(); renderArrows(); if (review.done) { rebuildReviewRows(); renderReview(); } });
+      raf(function () { whenBoardIdle(function () { regradeQueued = false; renderBoard(); renderMoves(); renderArrows(); if (review.done) { rebuildReviewRows(); renderReview(); } }); });
     }
   }
   function regradeAll() {
@@ -1137,7 +1136,7 @@
   function scheduleLines() {
     if (linesDirty) return;
     linesDirty = true;
-    raf(function () { linesDirty = false; renderLines(); renderArrows(); });
+    raf(function () { whenBoardIdle(function () { linesDirty = false; renderLines(); renderArrows(); }); });
   }
 
   function onInfo(job, info) {
@@ -1388,6 +1387,7 @@
     lastOpeningName = o ? o.name : '';
   }
 
+  var restTimer = null, engineTimer = null;
   function afterChange() {
     if (review.active) { review.active = false; if (eng) eng.stop(); }
     if (review.done && (review.fen !== game.startFen || review.moves.join(' ') !== game.uciMoves(game.moves.length).join(' '))) {
@@ -1398,8 +1398,21 @@
     an = freshAn();
     // Nilai yang sudah ada di cache (mis. dari Live Analysis posisi sebelumnya) langsung dipakai.
     regradeAll();
-    renderBoard(); animatePendingMove(); renderMoves(); renderStatus(); renderLines(); renderArrows();
-    renderOpening(game.index > 0 && game.index === game.moves.length);
+    renderBoard();
+    var rest = function () {
+      renderMoves(); renderStatus(); renderLines(); renderArrows();
+      renderOpening(game.index > 0 && game.index === game.moves.length);
+    };
+    var animating = boardAnimating();
+    // Bila papan sedang beranimasi: gambar daftar/panah satu frame sesudahnya, dan mulai mesin (CPU berat)
+    // setelah animasi selesai. Pemanggilan beruntun (autoplay, ketuk cepat) digabung, hanya yang terakhir jalan.
+    clearTimeout(restTimer); clearTimeout(engineTimer);
+    if (animating) {
+      restTimer = setTimeout(rest, 40);
+      engineTimer = setTimeout(function () { whenBoardIdle(scheduleEngine); }, 40);
+      return;
+    }
+    rest();
     // Live Analysis posisi baru selalu dijadwalkan lebih dulu. Antrean klasifikasi baru boleh jalan
     // setelah Live Analysis matang (lihat scheduleEngine/clsKick) - tidak pernah menggantikannya.
     scheduleEngine();

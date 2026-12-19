@@ -97,3 +97,13 @@ halaman (`askConfirm`). Uji: `node tools/new_board_test.js`.
 - Dasar: ZIP ChatGPT terbaru (animasi overlay, suara, tombol putar, efek skak/mat, Expected Points di `gradeMove`) + semua perbaikan akurasi di atas.
 - Perbaikan pada perubahan ChatGPT: (1) `Miss` memakai ambang `loss > 5` padahal loss kini pecahan 0-1 → tidak pernah muncul; kini `> 0.05`. (2) Batas keparahan untuk posisi yang masih jelas menang hilang → dikembalikan dalam satuan EP. (3) Pembanding "setara terbaik" memakai EP.
 - `grade_test` disesuaikan ke tabel Expected Points (cp/240).
+
+## Animasi "mulus" + suara lebih keras (19 Des)
+
+Penyebab patah-patah pada versi sebelumnya: overlay `position:fixed` dengan klon bidak, animasi `filter` (drop-shadow/brightness/blur) yang memaksa repaint tiap frame di WebView, bidak tujuan disembunyikan lalu dimunculkan, dan pekerjaan berat (daftar langkah, panah, mesin Stockfish di semua core) berjalan di frame yang sama dengan awal animasi.
+
+- **Satu jalur animasi** (`planAnim`/`runAnimations` di `renderBoard`): bidak asli digeser dengan teknik FLIP, hanya `transform`, easing easeOutQuint, durasi 190-370 ms sesuai jarak. Berlaku untuk ketuk, seret, maju/mundur, autoplay, langkah mesin, rokade, en passant, promosi. Serpihan bidak dimakan hanya transform/opacity dan pecah saat penyerang tiba.
+- **Pekerjaan berat ditunda** (`afterChange`): papan digambar dulu; daftar langkah/panah dirender 40 ms sesudahnya; mesin baru mulai setelah animasi selesai. Render dari info mesin dan regrade juga menunggu animasi (`whenBoardIdle`). Pemanggilan beruntun digabung.
+- **Efek skak/skakmat** tidak lagi menganimasikan `filter` (CSS tambahan di akhir `style.css`).
+- **Suara**: WebAudio (tanpa jeda), penguat sampai 4x (slider 100% = +12 dB) dengan limiter agar tidak pecah; 12 file mp3 dikompres dan dinormalkan lebih keras; disematkan di `sounds.js` (`node tools/build_sounds.js` untuk membuat ulang). Cadangan: elemen audio.
+- Tes baru: `tools/smooth_test.js`.
