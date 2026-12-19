@@ -293,3 +293,15 @@ details.sect summary { cursor: pointer; font-weight: 600; padding-bottom: 10px; 
 @media(prefers-reduced-motion:reduce){
   .sq.chk::before,.sq.mate-king::before,.sq.mate-king::after{animation:none!important}
 }
+
+/* ===== Gerak mulus (compositor-only) =====
+   Semua animasi bidak kini hanya memakai transform/opacity. Animasi berbasis filter (brightness/drop-shadow/blur)
+   menyebabkan repaint tiap frame di WebView -> patah-patah, jadi dibuang dari jalur gerak dan efek skak. */
+.pc{backface-visibility:hidden;transform:translateZ(0)}
+.sq.chk::before{animation:check-radial-glow-smooth .9s ease-in-out infinite alternate!important;will-change:opacity}
+@keyframes check-radial-glow-smooth{from{opacity:.7}to{opacity:1}}
+.sq.mate-king::before{animation:mate-orb-smooth .72s ease-in-out 2 alternate!important;box-shadow:none!important}
+@keyframes mate-orb-smooth{0%{opacity:.8;transform:scale(.95)}100%{opacity:1;transform:scale(1.04)}}
+.capture-shatter{filter:none!important}
+.sq.move-arrival::after{display:none}
+.move-fx{display:none}
