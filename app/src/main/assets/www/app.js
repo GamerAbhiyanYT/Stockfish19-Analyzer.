@@ -715,18 +715,19 @@
     for (var i = 0; i < 64; i++) { var p = pos.board[i]; if (!p) continue; s += (MAT_VAL[C.typeOf(p)] || 0) * (C.colorOf(p) === color ? 1 : -1); }
     return s;
   }
-  // Pengorbanan nyata: sampai ply ke-4 PV (setelah balasan lawan) materi pemain masih turun >= 2 poin.
+  // Pengorbanan yang benar-benar disebabkan oleh LANGKAH kandidat:
+  // periksa hanya langkah kandidat dan balasan langsung lawan. Jangan menghitung
+  // pengorbanan pada langkah kita yang lebih jauh di PV sebagai pengorbanan kandidat.
   // Pertukaran biasa (kehilangan lalu merebut kembali) tidak dihitung.
   function isSacrifice(before, pv) {
     if (!pv || pv.length < 2) return false;
-    var p = before.clone(), us = before.turn, base = matDiff(p, us), last = null;
-    for (var i = 0; i < pv.length && i < 4; i++) {
+    var p = before.clone(), us = before.turn, base = matDiff(p, us);
+    for (var i = 0; i < 2; i++) {
       var m = p.parseUci(pv[i]);
-      if (!m) break;
+      if (!m) return false;
       p.make(m);
-      if (i % 2 === 1) last = matDiff(p, us) - base;
     }
-    return last !== null && last <= -2;
+    return matDiff(p, us) - base <= -2;
   }
   // Materi terbesar yang bisa direbut pihak yang jalan lewat pertukaran di petak sq.
   function exchange(pos, sq) {
