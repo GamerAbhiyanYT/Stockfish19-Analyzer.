@@ -240,7 +240,7 @@
     if (saved.play) for (k in saved.play) s.play[k] = saved.play[k];
     if (saved.opts) s.opts = saved.opts;
     // Migrasi sekali agar pengguna lama juga menerima default engine terbaru.
-    if (Number(saved.engineDefaultsVersion) < 1) {
+    if (!(Number(saved.engineDefaultsVersion) >= 1)) {
       s.multipv = 4; s.threads = Math.min(4, Math.max(1, cores)); s.hash = 256;
       s.limitMode = 'depth'; s.limitDepth = 18; s.reviewDepth = 18;
       s.engineDefaultsVersion = 1;
