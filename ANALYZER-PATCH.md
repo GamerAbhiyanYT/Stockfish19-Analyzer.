@@ -21,3 +21,79 @@ Ini bukan algoritma resmi Chess.com/Lichess; depth, perangkat, dan posisi dapat 
 
 ## APK
 APK belum dapat dikompilasi di lingkungan ini karena Gradle Wrapper harus mengunduh Gradle dari `services.gradle.org`, sedangkan koneksi DNS jaringan build tidak tersedia. Jaringan NNUE Stockfish 19 juga diunduh otomatis oleh Gradle saat build. Untuk menghasilkan APK, buka proyek di Android Studio dengan koneksi internet atau jalankan workflow GitHub Actions `Bangun APK` yang sudah tersedia.
+
+
+## Perbaikan: Live Analysis mati setelah beberapa langkah + klasifikasi tidak akurat
+
+### Penyebab
+- `afterChange()` menjadwalkan Live Analysis, lalu langsung memulai "Quick Review" yang memakai mesin yang sama dan
+  menimpa job Live Analysis yang menunggu. Quick Review lalu berantai ke semua ply yang belum dinilai (depth 10),
+  sehingga Live Analysis tertinggal / tidak pernah matang dan panah berhenti.
+- Evaluasi "sebelum" dan "sesudah" langkah dicari dengan dua pencarian terpisah di depth 10, sehingga kebisingan
+  evaluasi langsung masuk ke label (terutama di posisi taktis).
+
+### Perbaikan (`app/src/main/assets/www/app.js`)
+- **Satu pemilih pekerjaan mesin** (`scheduleEngine`): Review penuh > giliran mesin > **Live Analysis** > antrean klasifikasi.
+  Antrean klasifikasi hanya jalan bila Live Analysis posisi aktif sudah matang (depth >= 12) dan sesudah jeda 1,5 dtk;
+  Live Analysis yang belum matang tidak pernah digantikan. Setelah satu pencarian klasifikasi, mesin kembali ke Live Analysis.
+- **Cache evaluasi per posisi** (`evalCache`, kunci = 4 kolom pertama FEN): hasil Live Analysis disalin otomatis.
+  Evaluasi "sebelum" suatu langkah = evaluasi "sesudah" langkah sebelumnya (posisi yang sama, satu pencarian).
+  Pada kasus normal klasifikasi tidak butuh pencarian tambahan sama sekali.
+- Pencarian klasifikasi: `depth 16 movetime 3000` (ply terbaru) / 1200 ms (backfill), MultiPV 2. Hasil sebagian
+  yang dibatalkan tetap disimpan bila depth >= 12.
+- **Verifikasi taktis**: kandidat Brilliant/Great dan Mistake/Blunder/Miss pada 6 ply terakhir dicek ulang di
+  depth 20 sebelum label final. Brilliant/Great tidak diberikan sebelum terverifikasi (sementara tampil "Best").
+- **Brilliant diperketat**: terbaik/hampir terbaik (rugi <= 1,5%), pengorbanan nyata yang bertahan sampai ply ke-4 PV
+  (bukan pertukaran impas), sebelumnya belum menang telak (< 85%), sesudahnya tidak buruk (>= 50%), bukan rekaptur,
+  dan alternatif terbaik berikutnya minimal 4% lebih buruk.
+- **Great diperketat**: langkah terbaik yang kritis (kalah -> imbang / imbang -> menang dengan selisih >= 12%, atau
+  satu-satunya langkah dengan selisih >= 20%), bukan rekaptur, sebelumnya belum menang telak (< 90%).
+- **Batas keparahan** saat posisi masih jelas menang (>= 90% paling buruk Good, >= 80% Inaccuracy, >= 65% Mistake).
+- Bila langkah yang dimainkan = baris ke-2 mesin, skornya diambil dari pencarian yang sama (tanpa noise tambahan).
+- Terminal (skakmat/stalemate) dinilai dari aturan, bukan dari mesin.
+- Batas Live Analysis (depth/waktu) tercapai: hasil dan panah tetap tampil, tidak diulang tanpa henti.
+- Top Lanjutan/Top Alternatif selalu mengikuti posisi terbaru (Top Alternatif memakai cache posisi sebelumnya).
+- Hasil Review penuh ikut mengisi cache.
+
+### Uji baru
+- `tools/live_queue_test.js` (Playwright + mesin palsu): 24 ply, langkah cepat, navigasi bolak-balik; memastikan
+  baris Live Analysis dan panah tetap ada serta mesin kembali ke `go infinite`. Pada kode lama tes ini GAGAL.
+- `tools/grade_test.js`: aturan Brilliant / Great / Blunder / batas keparahan / pengorbanan vs pertukaran impas.
+- Belum diuji dengan Stockfish asli di HP (build APK butuh jaringan); mohon uji di perangkat.
+
+### Perbaikan: tombol "Papan Baru" tidak mereset
+WebView Android tanpa `WebChromeClient` membuat `window.confirm()` selalu mengembalikan `false` tanpa dialog,
+sehingga Papan Baru tidak berbuat apa-apa bila sudah ada langkah (hanya "Batalkan langkah terakhir" yang jalan).
+Sekarang Papan Baru mereset instan ke posisi awal tanpa konfirmasi. Hapus jaringan NNUE memakai dialog di dalam
+halaman (`askConfirm`). Uji: `node tools/new_board_test.js`.
+
+### Nama pembukaan (ECO) + Book dari database
+- `www/openings.js` (dihasilkan `tools/build_openings.js`) berisi nama pembukaan per posisi (kunci = 4 kolom FEN,
+  jadi transposisi dikenali) dan seluruh posisi sepanjang jalur teori. Label "📖 ECO · Nama" tampil di bawah status
+  papan, plus toast saat pembukaan berganti. Book = posisi sesudah langkah ada di jalur teori (batas 40 ply).
+- Sumber: `tools/openings_seed.tsv` (166 pembukaan bawaan, tervalidasi legal) + database Lichess chess-openings (CC0,
+  ±3.500 pembukaan) yang diunduh otomatis oleh workflow "Bangun APK" sebelum build. Bila unduhan gagal, daftar
+  bawaan tetap dipakai. Pembukaan sendiri (mis. nama gambit tidak resmi) bisa ditambah di baris baru `openings_seed.tsv`
+  (format: ECO <tab> nama <tab> PGN), lalu `node tools/build_openings.js`.
+- Uji: `node tools/opening_test.js`; tabel ambang klasifikasi: `node tools/grade_test.js`.
+
+## Pembaruan terbaru
+
+- **Satu sumber klasifikasi**: daftar Review, daftar Langkah, dan lencana di papan kini membaca `moveGrades` (cache eval per posisi), jadi selalu sama.
+- **Brilliant lebih ketat**: guard `alreadyHanging` (langkah seperti 10.a4 / 11.Ra3 tidak lagi Brilliant palsu). Brilliant/Great hanya final setelah verifikasi dalam (depth 20); sebelumnya tampil "Best" sementara.
+- **Review depth default 18**, label pembukaan hanya nama (ECO ada di tooltip).
+- **Animasi gerak bidak** (`app.js`, `renderBoard`): bidak bergeser mulus untuk maju/mundur langkah, makan (bidak memudar), rokade, en passant, promosi; kuda sedikit "melompat". Lompatan jauh (Awal/Akhir/Papan baru) tidak dianimasikan; drag-and-drop tidak dianimasikan ulang. Pengaturan di tab Mesin → Tampilan: sakelar animasi + kecepatan (cepat/normal/lambat). Otomatis mati bila Android memakai "hapus animasi".
+- Tes baru: `tools/sync_test.js`, `tools/anim_test.js`.
+
+## Akurasi klasifikasi (19 Des)
+
+- Penyebab label keliru di video (mis. 2...f6 "Mistake" padahal Blunder): kesalahan berat dinilai dari pencarian cepat (depth ~10-16, 1,2 dtk) dan hanya 6 ply terakhir yang diverifikasi.
+- Sekarang: Mistake/Blunder/Miss dari evaluasi yang belum diverifikasi tampil sementara sebagai **Inaccuracy (pending)**; seluruh langkah Inaccuracy ke atas, Tricky, Brilliant, Great diverifikasi dalam (depth 20, 8 dtk) di seluruh partai, lalu label penuh dipakai.
+- Pencarian cepat 2,5 dtk (sebelumnya 1,2); percobaan ulang memakai waktu lebih lama. Review depth >= 18 dianggap terverifikasi.
+- Tes baru: `tools/verify_test.js`.
+
+## Penggabungan dengan versi ChatGPT terbaru (19 Des)
+
+- Dasar: ZIP ChatGPT terbaru (animasi overlay, suara, tombol putar, efek skak/mat, Expected Points di `gradeMove`) + semua perbaikan akurasi di atas.
+- Perbaikan pada perubahan ChatGPT: (1) `Miss` memakai ambang `loss > 5` padahal loss kini pecahan 0-1 → tidak pernah muncul; kini `> 0.05`. (2) Batas keparahan untuk posisi yang masih jelas menang hilang → dikembalikan dalam satuan EP. (3) Pembanding "setara terbaik" memakai EP.
+- `grade_test` disesuaikan ke tabel Expected Points (cp/240).

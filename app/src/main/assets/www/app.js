@@ -403,13 +403,9 @@
 
   // Penilaian untuk ply ke-i (0-based): hasil penilaian cepat lebih diutamakan daripada review penuh.
   function gradeFor(i) {
-    var allMoves = game.uciMoves(game.moves.length);
-    var reviewMatches = review && review.done && review.fen === game.startFen &&
-      review.moves.length === allMoves.length && review.moves.every(function (m, n) { return m === allMoves[n]; });
-    // Setelah Review selesai, gunakan hasil Review sebagai sumber tunggal untuk papan dan daftar langkah.
-    if (reviewMatches && review.rows && review.rows[i] && review.moves[i] === game.uciMoves(i + 1)[i]) return review.rows[i];
     var key = game.startFen + '|' + game.uciMoves(i + 1).join(' '), q = moveGrades[i];
     if (q && q.key === key) return q;
+    if (review && review.rows && review.rows[i] && review.moves[i] === game.uciMoves(i + 1)[i]) return review.rows[i];
     return null;
   }
   function gradeHidden(g) {
@@ -631,7 +627,7 @@
    *   bila Live Analysis posisi aktif sudah "matang" (depth >= LIVE_READY) serta memberi jeda CLS.SLICE.
    * - Evaluasi "sebelum" suatu langkah = evaluasi "sesudah" langkah sebelumnya (posisi yang sama),
    *   sehingga tidak ada dua pencarian berbeda yang saling bertabrakan noise-nya. */
-  var CLS = { DEPTH: 16, MIN: 12, LIVE_READY: 12, DEEP: 20, TIME_NEW: 3000, TIME_OLD: 1200, TIME_DEEP: 6000, SLICE: 1500, VERIFY_RECENT: 6 };
+  var CLS = { DEPTH: 16, MIN: 12, LIVE_READY: 12, DEEP: 20, DEEP_OK: 18, TIME_NEW: 3000, TIME_OLD: 2500, TIME_DEEP: 8000, SLICE: 1500 };
   var evalCache = Object.create(null), clsAttempts = Object.create(null), termChecked = Object.create(null);
   var lastClsEnd = 0, clsTimer = 0;
   var reviewPlayers = { white:'Putih', black:'Hitam' };
@@ -718,6 +714,15 @@
         !threatenedBefore[sq] && exchange(p, sq) >= 2;
     });
   }
+  // Sudah ada perwira kita yang bisa direbut dengan untung >= 2 SEBELUM langkah ini? (pengorbanan lama)
+  // Bila ya, PV mesin yang berisi hilangnya perwira itu bukan hasil langkah ini -> bukan Brilliant.
+  function alreadyHanging(before) {
+    var us = before.turn, e = before.clone();
+    e.turn = 1 - us; e.ep = -1;
+    return e.board.some(function (x, sq) {
+      return !!x && C.colorOf(x) === us && C.typeOf(x) !== C.P && C.typeOf(x) !== C.K && exchange(e, sq) >= 2;
+    });
+  }
   // Tricky: ancaman baru (skakmat 1 langkah atau garpu) dari buah yang tidak bisa direbut.
   function makesThreat(before, uci) {
     var p = before.clone(), m = p.parseUci(uci);
@@ -765,7 +770,7 @@
     // posisi sesudahnya tidak buruk, sebelumnya belum menang telak, dan bukan satu-satunya
     // langkah yang "kebetulan" sama baiknya dengan alternatif.
     if (near && wB < 85 && wA >= 50 && !recap && (wS === null || wA - wS >= 4) &&
-        (leavesPiece(before, uci) || (isBest && isSacrifice(before, bestPv)))) {
+        (leavesPiece(before, uci) || (isBest && bestPv && bestPv[0] === uci && !alreadyHanging(before) && isSacrifice(before, bestPv)))) {
       if (solid) return ['Brilliant', '!!', 'brilliant'];
       pend = true;
     }
@@ -782,43 +787,37 @@
     if (isBest) out = ['Best', '★', 'best'];
     else {
       var pg = index > 0 ? gradeFor(index - 1) : null;
-      if (pg && (pg.cls === 'mistake' || pg.cls === 'blunder') && wB >= 65 && wA <= 65 && loss > 5)
+      if (pg && (pg.cls === 'mistake' || pg.cls === 'blunder') && wB >= 65 && wA <= 65 && loss > 0.05)
         out = ['Miss', '×', 'miss'];
       else if (loss > 0.02 && loss <= 0.10 && makesThreat(before, uci)) out = ['Tricky', '?!', 'tricky'];
       else if (loss <= 0.02) out = ['Excellent', '✓', 'excellent'];
       else if (loss <= 0.05) out = ['Good', '✓', 'good'];
-      else if (loss <= 0.10) out = ['Inaccuracy', '?!', 'inaccuracy'];
-      else if (loss <= 0.20) out = ['Mistake', '?', 'mistake'];
-      else out = ['Blunder', '??', 'blunder'];
+      else {
+        // Tabel Expected Points: <=0.10 Inaccuracy, <=0.20 Mistake, selebihnya Blunder. Batas keparahan bila
+        // posisi masih jelas menang sesudah langkah (menghindari "blunder" palsu saat +9 menjadi +6):
+        // EP sesudah >=0.90 -> paling buruk Good, >=0.80 -> Inaccuracy, >=0.65 -> Mistake.
+        var epA = expectedPoints(moverAfter);
+        var cap = epA >= 0.90 ? 2 : epA >= 0.80 ? 3 : epA >= 0.65 ? 4 : 5;
+        var lvl = Math.min(loss <= 0.10 ? 3 : loss <= 0.20 ? 4 : 5, cap);
+        out = lvl === 2 ? ['Good', '✓', 'good'] : lvl === 3 ? ['Inaccuracy', '?!', 'inaccuracy'] :
+          lvl === 4 ? ['Mistake', '?', 'mistake'] : ['Blunder', '??', 'blunder'];
+      }
     }
     out.push(pend);
     return out;
   }
-  // Dipakai Analisis seluruh permainan (depth dipilih pengguna) -> dianggap solid bila depth >= 14.
-  function classifyMove(before, uci, bestMove, bestPv, beforeWhite, afterWhite, secondWhite, index, solid) {
-    var mover = before.turn, sg = mover === 0 ? 1 : -1;
-    var second = secondWhite === null || secondWhite === undefined ? null : secondWhite * sg;
-    return gradeMove(before, uci, bestMove === uci, bestPv, beforeWhite * sg, afterWhite * sg, second, index, solid);
-  }
-  function reviewClass(index, loss, bestMove) {
-    var before = game.positionAt(index), mover = before.turn, sg = mover === 0 ? 1 : -1;
-    var a = review.scores[index], b = review.scores[index + 1];
-    if (!Number.isFinite(a) || !Number.isFinite(b))
-      return ['Tidak Dinilai', '—', 'unknown'];
-    var sw = review.secondScores && review.secondScores[index];
-    var second = sw === null || sw === undefined ? null : sw * sg;
-    return gradeMove(before, review.moves[index], bestMove === review.moves[index], review.pv && review.pv[index],
-      a * sg, b * sg, second, index, (review.depth || 14) >= 14);
-  }
+  // SUMBER TUNGGAL: baris laporan Review diambil dari klasifikasi cache (moveGrades) yang sama dengan badge di
+  // papan, daftar Langkah, dan Live Analysis. Review hanya menambah evaluasi ke cache; tidak punya rumus sendiri.
   function reviewRowFor(index) {
-    var a = review.scores[index], b = review.scores[index + 1];
-    var mover = game.positionAt(index).turn, sg = mover === 0 ? 1 : -1;
-    var valid = Number.isFinite(a) && Number.isFinite(b);
-    var loss = valid ? Math.max(0, (a - b) * sg) : null;
-    var lossWp = valid ? Math.max(0, wpOf(a * sg) - wpOf(b * sg)) : null;
-    var c = reviewClass(index, loss, review.best[index]);
-    return { index:index, uci:review.moves[index], loss:loss, lossWp:lossWp,
-      label:c[0], symbol:c[1], cls:c[2], best:review.best[index] };
+    regradePly(index, game.uciMoves(game.moves.length));
+    var g = moveGrades[index];
+    if (!g) return { index: index, uci: review.moves[index], loss: null, lossWp: null, label: 'Tidak Dinilai', symbol: '—', cls: 'unknown', best: review.best[index] };
+    return { index: index, uci: g.uci, loss: g.loss, lossWp: g.lossWp, label: g.label, symbol: g.symbol, cls: g.cls, best: g.best, pending: g.pending };
+  }
+  function rebuildReviewRows() {
+    if (!review.done) return;
+    review.rows = [];
+    for (var i = 0; i < review.moves.length; i++) review.rows.push(reviewRowFor(i));
   }
   /* ------------------------------------------- cache evaluasi + antrean klasifikasi */
   function keyOfFen(fen) { return fen.split(' ').slice(0, 4).join(' '); }
@@ -826,7 +825,7 @@
   function keyAt(n) { return keyOfFen(fenAt(n)); }
   function moveKeyAt(i, all) { return game.startFen + '|' + all.slice(0, i + 1).join(' '); }
   function cpWhite(score, turn) { return reviewScore(score, turn); }
-  function isDeepRec(r) { return !!r && (r.deep || r.terminal || r.depth >= CLS.DEEP); }
+  function isDeepRec(r) { return !!r && (r.deep || r.terminal || r.depth >= CLS.DEEP_OK); }
   function recOk(r) { return !!r && (r.terminal || r.depth >= CLS.MIN || r.done); }
 
   // Posisi berakhir (skakmat/stalemate) tidak perlu mesin.
@@ -874,10 +873,14 @@
     var isBest = uci === a.best;
     if (isBest) mA = mB;                                              // satu pencarian yang sama -> konsisten
     else if (a.secondMove === uci && a.second !== null) mA = mS;      // langkah = baris ke-2 dari pencarian yang sama
-    if (!isBest && wpOf(mA) >= wpOf(mB) - 0.3) isBest = true;          // setara terbaik (selisih kebisingan)
+    if (!isBest && expectedPoints(mA) >= expectedPoints(mB) - 0.003) isBest = true;          // setara terbaik (selisih kebisingan)
     var solid = isDeepRec(a) && (isDeepRec(b) || isBest);
     var res = gradeMove(before, uci, isBest, a.pv, mB, mA, mS, i, solid);
-    return { res: res, solid: solid };
+    // Kesalahan berat dari evaluasi yang belum diverifikasi dalam sering keliru (taktik jauh / mat yang baru
+    // terlihat di depth tinggi, atau depth kedua posisi tidak sama). Tampilkan sementara paling berat
+    // "Inaccuracy" (pending) sampai kedua posisi diverifikasi; setelah itu label penuh dipakai.
+    if (!solid && (res[2] === 'mistake' || res[2] === 'blunder' || res[2] === 'miss')) res = ['Inaccuracy', '?!', 'inaccuracy', true];
+    return { res: res, solid: solid, lossCp: isBest ? 0 : Math.max(0, mB - mA), lossWp: isBest ? 0 : Math.max(0, wpOf(mB) - wpOf(mA)) };
   }
 
   function regradePly(i, all) {
@@ -887,7 +890,8 @@
     var sig = [a.depth, a.deep ? 1 : 0, a.second === null ? 0 : 1, a.best, b.depth, b.deep ? 1 : 0, b.white].join(',');
     if (old && old.key === key && old.sig === sig) return false;     // tidak ada yang berubah
     var g = gradeFromRecs(i, a, b);
-    moveGrades[i] = { sig: sig, key: key, label: g.res[0], symbol: g.res[1], cls: g.res[2], pending: !!g.res[3], verified: g.solid, best: a.best };
+    moveGrades[i] = { sig: sig, key: key, index: i, uci: game.moves[i].uci, label: g.res[0], symbol: g.res[1], cls: g.res[2], pending: !!g.res[3], verified: g.solid,
+      best: a.best, loss: g.lossCp, lossWp: g.lossWp };
     return !old || old.key !== key || old.cls !== g.res[2] || old.pending !== !!g.res[3];
   }
 
@@ -901,7 +905,7 @@
     }
     if (any && !regradeQueued) {
       regradeQueued = true;
-      raf(function () { regradeQueued = false; renderBoard(); renderMoves(); renderArrows(); });
+      raf(function () { regradeQueued = false; renderBoard(); renderMoves(); renderArrows(); if (review.done) { rebuildReviewRows(); renderReview(); } });
     }
   }
   function regradeAll() {
@@ -913,7 +917,7 @@
   function clsWanted() { return !!eng && engineReady && !review.active && !paused && (S.moveClassification !== false || S.arrowMode === 'alternative'); }
 
   function mkClsTask(n, deep) {
-    return { key: keyAt(n), fen: fenAt(n), deep: deep, time: deep ? CLS.TIME_DEEP : (n >= game.index - 1 ? CLS.TIME_NEW : CLS.TIME_OLD) };
+    return { key: keyAt(n), fen: fenAt(n), deep: deep, time: Math.round((deep ? CLS.TIME_DEEP : (n >= game.index - 1 ? CLS.TIME_NEW : CLS.TIME_OLD)) * (1 + 1.5 * (clsAttempts[keyAt(n) + (deep ? 'D' : 'S')] || 0))) };
   }
   // Posisi berikutnya yang butuh pencarian. Terbaru dulu; verifikasi dalam hanya untuk kandidat penting.
   function nextClsTask() {
@@ -930,21 +934,27 @@
       }
     }
     if (!full) return null;
-    for (i = n - 1; i >= 0; i--) {
+    var dt = deepTargets();
+    return dt.length ? mkClsTask(dt[0], true) : null;
+  }
+  // Posisi yang perlu diverifikasi lebih dalam (depth 20): kandidat Brilliant/Great (sementara "pending") dan
+  // Mistake/Blunder/Miss. Semua langkah yang dinilai Inaccuracy ke atas (seluruh partai) ikut diverifikasi.
+  function deepTargets() {
+    var out = [], seen = {};
+    if (S.moveClassification === false) return out;
+    var limit = game.moves.length;
+    for (var i = limit - 1; i >= 0; i--) {
       var g = moveGrades[i];
       if (!g || g.verified) continue;
-      var important = g.pending || g.cls === 'brilliant' || g.cls === 'great' ||
-        (i >= n - CLS.VERIFY_RECENT && (g.cls === 'mistake' || g.cls === 'blunder' || g.cls === 'miss'));
-      if (!important) continue;
+      var bad = g.cls === 'mistake' || g.cls === 'blunder' || g.cls === 'miss' || g.cls === 'inaccuracy' || g.cls === 'tricky';
+      if (!(g.pending || g.cls === 'brilliant' || g.cls === 'great' || bad)) continue;
       for (var q = 0; q <= 1; q++) {
-        p = i + q;
-        var rr = cacheRec(p);
-        if (!rr || isDeepRec(rr)) continue;
-        if ((clsAttempts[keyAt(p) + 'D'] || 0) >= 2) continue;
-        return mkClsTask(p, true);
+        var rr = cacheRec(i + q), k = keyAt(i + q);
+        if (!rr || isDeepRec(rr) || seen[k] || (clsAttempts[k + 'D'] || 0) >= 2) continue;
+        seen[k] = true; out.push(i + q);
       }
     }
-    return null;
+    return out;
   }
 
   function liveSettled() {
@@ -953,6 +963,7 @@
   // Berapa ms lagi pencarian klasifikasi boleh memakai mesin. 0 = boleh sekarang, Infinity = Live belum matang.
   function liveWait() {
     if (!analyzing || game.status()) return 0;
+    if (review.done && deepTargets().length) return 0;     // baru selesai Review: verifikasi taktik dulu
     if (!liveSettled()) return Infinity;
     return Math.max(0, lastClsEnd + CLS.SLICE - Date.now());
   }
@@ -987,857 +998,3 @@
     if (!t) return;
     var wait = liveWait();
     if (wait === Infinity) return;                     // onInfo akan memanggil lagi saat Live matang
-    if (wait > 0) { clsTimer = setTimeout(clsKick, wait + 20); return; }
-    eng.search(makeClsJob(t));
-    refreshUi();
-  }
-
-  function finishReview() {
-    review.active = false; review.done = true; review.rows = [];
-    for (var i = 0; i < review.moves.length; i++) review.rows.push(reviewRowFor(i));
-    renderReview(); renderBoard(); renderMoves(); renderArrows();
-    toast('Analisis ' + review.rows.length + ' langkah selesai');
-    scheduleEngine();
-  }
-  function renderReviewReport(box) {
-    var report = h('section', 'review-report');
-    report.appendChild(h('div', 'report-title', 'Ringkasan permainan'));
-    var chart = svgEl('svg', { viewBox:'0 0 600 132', preserveAspectRatio:'none', role:'img', 'aria-label':'Grafik evaluasi dari sudut pandang putih' });
-    chart.appendChild(svgEl('line', { x1:0, y1:66, x2:600, y2:66, class:'chart-mid' }));
-    var vals = review.scores.filter(function(v){ return Number.isFinite(v); });
-    if (vals.length > 1) {
-      var pts = review.scores.map(function(v,i){
-        if (!Number.isFinite(v)) return null;
-        var x = i / Math.max(1, review.scores.length - 1) * 600;
-        var y = 66 - clamp(v, -1000, 1000) / 1000 * 58;
-        return x.toFixed(1)+','+y.toFixed(1);
-      }).filter(Boolean).join(' ');
-      chart.appendChild(svgEl('polyline', { points:pts, class:'chart-line' }));
-      review.scores.forEach(function(v,i){
-        if (!Number.isFinite(v)) return;
-        var x=i/Math.max(1,review.scores.length-1)*600, y=66-clamp(v,-1000,1000)/1000*58;
-        chart.appendChild(svgEl('circle',{cx:x,cy:y,r:3.5,class:'chart-dot'}));
-      });
-    } else report.appendChild(h('div','muted small','Grafik evaluasi belum memiliki data yang cukup.'));
-    report.appendChild(chart);
-    var stats = [{name:reviewPlayers.white,color:0},{name:reviewPlayers.black,color:1}];
-    stats.forEach(function(side){
-      var rows=review.rows.filter(function(r){return game.positionAt(r.index).turn===side.color;});
-      var acc=rows.filter(function(r){return Number.isFinite(r.lossWp);}).map(function(r){return 100*Math.exp(-0.065*r.lossWp);});
-      var avg=acc.length?acc.reduce(function(a,b){return a+b;},0)/acc.length:null;
-      var card=h('div','report-player');
-      card.appendChild(h('div','report-player-name',side.name));
-      card.appendChild(h('div','report-accuracy',avg===null?'—':avg.toFixed(1)));
-      card.appendChild(h('div','muted small','Akurasi estimasi'));
-      report.appendChild(card);
-    });
-    var grid=h('div','report-counts');
-    var labels=[
-      ['Brilian','Brilliant'],['Bagus','Great'],['Rumit','Tricky'],['Terbaik','Best'],
-      ['Sangat Baik','Excellent'],['Baik','Good'],['Buku','Book'],['Tidak Akurat','Inaccuracy'],
-      ['Kesalahan','Mistake'],['Terlewat','Miss'],['Blunder','Blunder'],['Terpaksa','Forced']
-    ];
-    var head=h('div','report-count-head');
-    head.appendChild(h('span','','Kategori')); head.appendChild(h('span','','Putih')); head.appendChild(h('span','','Hitam')); grid.appendChild(head);
-    labels.forEach(function(pair){
-      var line=h('div','report-count-row');
-      line.appendChild(h('span','report-count-label',pair[0]));
-      [0,1].forEach(function(side){
-        var count=review.rows.filter(function(r){return r.label===pair[1] && game.positionAt(r.index).turn===side;}).length;
-        line.appendChild(h('strong','report-count-value '+pair[1].toLowerCase(),String(count)));
-      });
-      grid.appendChild(line);
-    });
-    report.appendChild(grid);
-    box.appendChild(report);
-  }
-  function renderReview() {
-    var box = $('#reviewResults');
-    if (!box) return;
-    box.textContent = '';
-    if (review.active) {
-      box.appendChild(h('div', 'review-progress', 'Menganalisis posisi ' + Math.min(review.index + 1, review.moves.length + 1) + '/' + (review.moves.length + 1) + ' · depth ' + (review.depthNow || review.depth)));
-      return;
-    }
-    if (!review.done) return;
-    var counts = {};
-    review.rows.forEach(function (r) { counts[r.label] = (counts[r.label] || 0) + 1; });
-    renderReviewReport(box);
-    var summary = h('div', 'review-summary');
-    ['Brilliant','Great','Best','Excellent','Good','Book','Forced','Tricky','Inaccuracy','Miss','Mistake','Blunder'].forEach(function (name) {
-      if ((name === 'Brilliant' && S.hideBrilliant) || (name === 'Great' && S.hideGreat) || (name === 'Book' && S.hideBook)) return;
-      if (counts[name]) summary.appendChild(h('span', 'review-pill ' + name.toLowerCase(), name + ' ' + counts[name]));
-    });
-    box.appendChild(summary);
-    review.rows.forEach(function (r) {
-      var move = game.moves[r.index], row = h('button', 'review-row ' + r.cls);
-      row.type = 'button';
-      row.appendChild(h('span', 'review-number', String(Math.floor(r.index / 2) + game.start.full) + (r.index % 2 ? '…' : '.')));
-      row.appendChild(h('strong', 'review-san', move.san));
-      var hiddenGrade = (r.cls === 'brilliant' && S.hideBrilliant) || (r.cls === 'great' && S.hideGreat) || (r.cls === 'book' && S.hideBook);
-      var badge = hiddenGrade ? null : feedbackNode(r.cls); if (badge) row.appendChild(badge);
-      row.appendChild(h('span', 'review-grade', r.label));
-      row.appendChild(h('span', 'review-loss', r.loss === null ? '—' : Math.round(r.loss) + ' cp'));
-      row.onclick = (function (n) { return function () { game.goto(n + 1); afterChange(); }; })(r.index);
-      box.appendChild(row);
-    });
-  }
-  function startReview() {
-    if (!engineReady || !game.moves.length) { toast('Mainkan langkah atau impor PGN terlebih dahulu'); return; }
-    if (review.active) { review.active = false; eng.stop(); renderReview(); scheduleEngine(); return; }
-    if (clsTimer) { clearTimeout(clsTimer); clsTimer = 0; }
-    review = { active: true, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [],
-      moves: game.uciMoves(game.moves.length), fen: game.startFen,
-      depth: clamp(Number(S.reviewDepth) || 18, 8, 30) };
-    eng.search(reviewJob(0));
-    keepAwake();
-    renderReview();
-  }
-
-
-  function pvToSan(pos0, pv, maxPlies) {
-    var p = pos0.clone(), out = [], num = pos0.full, white = pos0.turn === 0;
-    for (var i = 0; i < pv.length && i < maxPlies; i++) {
-      var legal = p.legalMoves(), m = p.parseUci(pv[i], legal);
-      if (!m) break;
-      out.push({ san: p.san(m, legal), white: white, num: num });
-      p.make(m);
-      if (!white) num++;
-      white = !white;
-    }
-    return out;
-  }
-
-  function fmtScore(sc) {
-    if (sc.type === 'mate') return (sc.white > 0 ? '+' : '−') + '#' + Math.abs(sc.value);
-    var v = sc.white / 100;
-    return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2);
-  }
-  function fmtCount(n) {
-    if (n >= 1e9) return (n / 1e9).toFixed(2) + 'G';
-    if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
-    if (n >= 1e3) return (n / 1e3).toFixed(0) + 'k';
-    return String(n);
-  }
-
-  var linesDirty = false;
-  function scheduleLines() {
-    if (linesDirty) return;
-    linesDirty = true;
-    raf(function () { linesDirty = false; renderLines(); renderArrows(); });
-  }
-
-  function onInfo(job, info) {
-    if (job.cancelled) return;
-    if (job.type === 'review') {
-      if (info.score && !info.score.bound) {
-        var reviewMpv = info.multipv || 1;
-        if (reviewMpv === 1) review.scores[job.reviewIndex] = reviewScore(info.score, job.pos.turn);
-        else if (reviewMpv === 2) { review.secondScores = review.secondScores || []; review.secondScores[job.reviewIndex] = reviewScore(info.score, job.pos.turn); }
-      }
-      if ((info.multipv || 1) === 1 && info.pv && info.pv.length) review.pv = review.pv || [], review.pv[job.reviewIndex] = info.pv.slice();
-      if (info.depth !== undefined) { review.depthNow = info.depth; renderReview(); }
-      return;
-    }
-    if (job.type === 'cls') {
-      if (info.score && !info.score.bound && info.depth !== undefined) {
-        var cm = info.multipv || 1;
-        job.lines[cm] = { depth: info.depth, white: reviewScore(info.score, job.turn), pv: info.pv ? info.pv.slice() : [] };
-      }
-      return;
-    }
-    if (job.type !== 'analyze') return;
-    if (an.job !== job) {
-      // Job baru untuk posisi yang sama (mis. setelah giliran klasifikasi): pertahankan hasil terbaik di layar.
-      var keep = an.key === job.key && an.depth > 0;
-      if (!keep) an = freshAn();
-      an.job = job; an.key = job.key; an.done = false; job.keepBest = keep;
-    }
-    if (info.depth !== undefined && info.score) {
-      if (info.score.bound) return;                    // hanya hasil final per depth
-      var mpv = info.multipv || 1, sign = job.pos.turn === 0 ? 1 : -1;
-      if (job.keepBest && an.lines[mpv] && info.depth < an.lines[mpv].depth) return;   // jangan mundur ke depth rendah
-      var sc = { type: info.score.type, value: info.score.value, white: info.score.value * sign };
-      var wdl = info.wdl ? (sign === 1 ? info.wdl : [info.wdl[2], info.wdl[1], info.wdl[0]]) : null;
-      var pv = info.pv || [];
-      an.lines[mpv] = { depth: info.depth, seldepth: info.seldepth || info.depth, score: sc, wdl: wdl, pv: pv, san: pvToSan(job.pos, pv, 14) };
-      if (mpv === 1) {
-        an.depth = info.depth; an.seldepth = info.seldepth || an.seldepth;
-        an.nps = info.nps || an.nps; an.nodes = info.nodes || an.nodes; an.time = info.time || an.time; an.hashfull = info.hashfull || 0;
-      }
-      // Salin ke cache evaluasi (dasar klasifikasi), lalu beri kesempatan antrean klasifikasi
-      // begitu Live Analysis posisi ini sudah matang.
-      liveToCache(job);
-      if (!job.readyFired && an.depth >= CLS.LIVE_READY) { job.readyFired = true; clsKick(); }
-      scheduleLines();
-    }
-  }
-
-  function renderLines() {
-    var box = $('#lines'); box.textContent = '';
-    var l1 = an.lines[1];
-    // papan evaluasi
-    var pct = 50;
-    if (l1) {
-      pct = l1.score.type === 'mate' ? (l1.score.white > 0 ? 100 : 0) : 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * l1.score.white)) - 1);
-    }
-    $('#evalFill').style.height = (S.flip ? 100 - pct : pct) + '%';
-    var bar = $('#evalbar'); bar.style.transform = S.flip ? 'rotate(180deg)' : '';
-    $('#evalBig').textContent = l1 ? fmtScore(l1.score) : '—';
-    var wb = $('#wdlBox');
-    if (l1 && l1.wdl) {
-      wb.hidden = false;
-      var tot = l1.wdl[0] + l1.wdl[1] + l1.wdl[2] || 1;
-      var is = $('#wdlBar').children;
-      is[0].style.width = l1.wdl[0] / tot * 100 + '%'; is[1].style.width = l1.wdl[1] / tot * 100 + '%'; is[2].style.width = l1.wdl[2] / tot * 100 + '%';
-      $('#wdlText').textContent = 'Putih ' + Math.round(l1.wdl[0] / 10) + '% · Remis ' + Math.round(l1.wdl[1] / 10) + '% · Hitam ' + Math.round(l1.wdl[2] / 10) + '%';
-    } else wb.hidden = true;
-
-    // ringkasan
-    var sum = $('#sumInfo');
-    if (an.job && an.depth) {
-      sum.textContent = 'depth ' + an.depth + '/' + an.seldepth + ' · ' + fmtCount(an.nps) + ' n/s · ' + fmtCount(an.nodes) + ' node' + (an.done ? ' · selesai' : '');
-    } else sum.textContent = '—';
-
-    var n = S.multipv;
-    for (var i = 1; i <= n; i++) {
-      var ln = an.lines[i], row = h('div', 'line');
-      if (!ln) {
-        if (analyzing && engineReady && !game.status()) { row.appendChild(h('div', 'sc', '…')); row.appendChild(h('div', 'pv muted', 'menghitung…')); box.appendChild(row); }
-        continue;
-      }
-      var sc = h('div', 'sc ' + (ln.score.type === 'mate' ? 'mate' : ln.score.white >= 0 ? 'pos' : 'neg'), fmtScore(ln.score));
-      var pv = h('div', 'pv');
-      ln.san.forEach(function (m, k) {
-        if (m.white) pv.appendChild(h('span', 'n', m.num + '. '));
-        else if (k === 0) pv.appendChild(h('span', 'n', m.num + '… '));
-        var s = h(k === 0 ? 'b' : 'span', '', m.san + ' ');
-        pv.appendChild(s);
-      });
-      var dp = h('div', 'dp', 'd' + ln.depth);
-      row.appendChild(sc); row.appendChild(pv); row.appendChild(dp);
-      row.onclick = (function (line, job) {
-        return function () {
-          if (job.cancelled || !line.pv.length) return;
-          var m = game.pos.parseUci(line.pv[0]);
-          if (m) playMove(m);
-        };
-      })(ln, an.job);
-      box.appendChild(row);
-    }
-    var hint = $('#hint');
-    if (!engineReady) hint.textContent = eng && eng.state === 'dead' ? 'Mesin berhenti. Tutup dan buka ulang aplikasi.' : 'Menunggu mesin…';
-    else if (game.status()) hint.textContent = 'Permainan selesai — tidak ada yang dianalisis.';
-    else if (!analyzing) hint.textContent = 'Live Analysis nonaktif. Aktifkan untuk menganalisis posisi dan menilai setiap langkah yang Anda mainkan.';
-    else hint.textContent = '';
-    var btn = $('#bAnalyze');
-    btn.disabled = !engineReady;
-    $('#bReview').disabled = !engineReady || !game.moves.length;
-    $('#bReview').textContent = review.active ? '■ Hentikan analisis langkah' : (review.done ? '↻ Analisis ulang seluruh permainan' : '♟ Analisis seluruh permainan');
-    if (analyzing) { btn.textContent = '● Live Analysis: Aktif · Matikan'; btn.classList.add('stop'); }
-    else { btn.textContent = '▶ Aktifkan Live Analysis'; btn.classList.remove('stop'); }
-  }
-
-  function goString(mode, depth, secs) {
-    if (mode === 'depth') return 'depth ' + clamp(Math.round(depth), 1, 99);
-    if (mode === 'time') return 'movetime ' + Math.round(clamp(secs, 1, 3600) * 1000);
-    return 'infinite';
-  }
-
-  function jobBase(type) {
-    return { type: type, startFen: game.startFen, moves: game.uciMoves(), pos: game.pos.clone(), cancelled: false };
-  }
-
-  function makeAnalyzeJob() {
-    var j = jobBase('analyze');
-    j.key = keyAt(game.index);
-    j.go = goString(S.limitMode, S.limitDepth, S.limitTime);
-    j.options = { MultiPV: Math.max(S.multipv, S.moveClassification ? 2 : 1, S.arrowMode === 'alternative' ? 2 : 1), UCI_LimitStrength: 'false', 'Skill Level': 20 };
-    return j;
-  }
-
-  function makePlayJob() {
-    var j = jobBase('play'), p = S.play;
-    j.go = p.mode === 'depth' ? 'depth ' + clamp(p.depth, 1, 60) : 'movetime ' + clamp(p.time, 100, 120000);
-    j.options = { MultiPV: 1 };
-    if (p.limitStrength) {
-      var o = eng && eng.options['UCI_Elo'];
-      j.options.UCI_LimitStrength = 'true';
-      j.options.UCI_Elo = clamp(p.elo, o ? o.min : 1320, o ? o.max : 3190);
-      j.options['Skill Level'] = 20;
-    } else { j.options.UCI_LimitStrength = 'false'; j.options['Skill Level'] = clamp(p.skill, 0, 20); }
-    return j;
-  }
-
-  function keepAwake() {
-    var on = !paused && engineReady && (analyzing || S.play.on || !!(review && review.active));
-    try { if (A && A.setKeepAwake) A.setKeepAwake(on); } catch (e) { /* abaikan */ }
-  }
-
-  // Pemilih tunggal "apa yang dikerjakan mesin sekarang". Urutan prioritas:
-  //   1. Review seluruh permainan   2. Giliran mesin (main lawan)   3. Live Analysis posisi aktif
-  //   4. Antrean klasifikasi - hanya bila Live Analysis sudah matang dan jeda CLS.SLICE terlewati
-  //      (atau Live Analysis tidak aktif). Klasifikasi TIDAK PERNAH menggantikan Live Analysis yang belum matang.
-  function scheduleEngine() {
-    keepAwake();
-    if (clsTimer) { clearTimeout(clsTimer); clsTimer = 0; }
-    if (!eng || !engineReady) return;
-    if (paused) { eng.stop(); refreshUi(); return; }
-    if (review.active) { eng.search(reviewJob(review.index)); return; }
-    var over = !!game.status();
-    var engineTurn = !over && S.play.on && game.index === game.moves.length && game.pos.turn === (S.play.color === 'w' ? 1 : 0);
-    if (engineTurn) { eng.search(makePlayJob()); refreshUi(); return; }
-    var task = nextClsTask(), wait = task ? liveWait() : Infinity;
-    if (task && wait === 0) eng.search(makeClsJob(task));
-    else if (analyzing && !over) {
-      eng.search(makeAnalyzeJob());
-      if (task && wait !== Infinity) clsTimer = setTimeout(clsKick, wait + 20);
-    } else eng.stop();
-    refreshUi();
-  }
-
-  function refreshUi() { refreshChip(); renderStatus(); scheduleLines(); }
-
-  function onBestMove(job, mv, ponder, cancelled) {
-    if (job.type === 'cls') {
-      clsStore(job, !cancelled);
-      lastClsEnd = Date.now();
-      if (cancelled) refreshUi(); else scheduleEngine();   // dibatalkan = job lain sudah menunggu giliran
-      return;
-    }
-    if (cancelled) { refreshUi(); return; }
-    if (job.type === 'review') {
-      if (!review.active) return;
-      review.best[job.reviewIndex] = mv;
-      (function () {
-        var ri = job.reviewIndex, sc = review.scores[ri], pvr = review.pv && review.pv[ri];
-        if (Number.isFinite(sc) && pvr && pvr.length) {
-          var d = review.depth || 14, sw = review.secondScores && review.secondScores[ri];
-          cacheMerge(keyAt(ri), { depth: d, best: mv, pv: pvr.slice(0, 12), white: sc,
-            second: Number.isFinite(sw) ? sw : null, secondMove: null, done: true, deep: d >= CLS.DEEP });
-        }
-      })();
-      review.index = job.reviewIndex + 1;
-      var n = job.reviewIndex - 1;
-      if (n >= 0) {
-        review.rows[n] = reviewRowFor(n);
-        renderBoard(); renderMoves();
-      }
-      if (review.index <= review.moves.length) eng.search(reviewJob(review.index));
-      else finishReview();
-      renderReview();
-      return;
-    }
-    if (job.type === 'play') {
-      var stale = job.moves.length !== game.index || game.index !== game.moves.length;
-      if (!stale && mv && mv !== '(none)') {
-        var m = game.pos.parseUci(mv);
-        if (m) { playMove(m, 'move-opponent'); return; }
-      }
-    } else if (job.type === 'analyze') {
-      if (an.job === job) an.done = true;
-      scheduleLines();
-      // Batas depth/waktu tercapai: hasil dan panah tetap ditampilkan (tidak diulang tanpa henti).
-      // Antrean klasifikasi boleh memakai mesin sekarang; tombol Live Analysis memulai ulang bila perlu.
-      clsKick();
-    }
-    refreshUi();
-  }
-
-  /* ----------------------------------------------------------- nama pembukaan (ECO) */
-  var lastOpeningName = '';
-  function openingAt(n) {       // pembukaan bernama terdalam pada posisi ke-n atau sebelumnya
-    var O = window.OPENINGS;
-    if (!O) return null;
-    for (var i = Math.min(n, game.moves.length, 60); i >= 1; i--) {
-      var o = O[keyAt(i)];
-      if (o) return { eco: o[0], name: o[1], ply: i };
-    }
-    return null;
-  }
-  function renderOpening(announce) {
-    var el = $('#openingName');
-    if (!el) {
-      el = h('div'); el.id = 'openingName';
-      el.style.cssText = 'margin:6px 12px 0;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.07);font-size:13px;line-height:1.3;display:none';
-      var st = $('#status');
-      if (st && st.parentNode) st.parentNode.insertBefore(el, st.nextSibling);
-    }
-    var o = openingAt(game.index);
-    el.style.display = o ? '' : 'none';
-    el.textContent = o ? o.name : '';
-    if (o && announce && o.name !== lastOpeningName) toast(o.name, 3400);
-    lastOpeningName = o ? o.name : '';
-  }
-
-  function afterChange() {
-    if (review.active) { review.active = false; if (eng) eng.stop(); }
-    if (review.done && (review.fen !== game.startFen || review.moves.join(' ') !== game.uciMoves(game.moves.length).join(' '))) {
-      review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
-    }
-    selected = -1; selMoves = [];
-    saveGame();
-    an = freshAn();
-    // Nilai yang sudah ada di cache (mis. dari Live Analysis posisi sebelumnya) langsung dipakai.
-    regradeAll();
-    renderBoard(); animatePendingMove(); renderMoves(); renderStatus(); renderLines(); renderArrows();
-    renderOpening(game.index > 0 && game.index === game.moves.length);
-    // Live Analysis posisi baru selalu dijadwalkan lebih dulu. Antrean klasifikasi baru boleh jalan
-    // setelah Live Analysis matang (lihat scheduleEngine/clsKick) - tidak pernah menggantikannya.
-    scheduleEngine();
-  }
-
-  /* ----------------------------------------------------------- navigasi */
-  function stopAutoplay(){if(autoplayTimer!==null){clearInterval(autoplayTimer);autoplayTimer=null;}autoplay=false;var b=$('#bPlay');if(b){b.textContent='▶';b.title='Putar otomatis';b.classList.remove('playing');}}
-  function stepAutoplay(){if(game.index>=game.moves.length){stopAutoplay();return;}game.goto(game.index+1);afterChange();if(game.index>=game.moves.length)stopAutoplay();}
-  function toggleAutoplay(){if(autoplay){stopAutoplay();return;}if(game.index>=game.moves.length)game.goto(0);autoplay=true;var b=$('#bPlay');b.textContent='Ⅱ';b.title='Jeda';b.classList.add('playing');afterChange();autoplayTimer=setInterval(stepAutoplay,850);}
-  $('#bStart').onclick = function () { stopAutoplay(); game.goto(0); afterChange(); };
-  $('#bPrev').onclick = function () { stopAutoplay(); game.goto(game.index - 1); afterChange(); };
-  $('#bPlay').onclick = toggleAutoplay;
-  $('#bNext').onclick = function () { stopAutoplay(); game.goto(game.index + 1); afterChange(); };
-  $('#bEnd').onclick = function () { stopAutoplay(); game.goto(game.moves.length); afterChange(); };
-  $('#bFlip').onclick = function () { S.flip = !S.flip; saveSettings(); layoutBoard(); renderBoard(); renderLines(); renderArrows(); };
-  $('#bSound').onclick = function () { S.soundEnabled = S.soundEnabled === false; saveSettings(); this.textContent = S.soundEnabled ? '🔊' : '🔇'; this.title = S.soundEnabled ? 'Matikan suara' : 'Aktifkan suara'; if(S.soundEnabled)playSound('move-self'); };
-  $('#bSound').textContent = S.soundEnabled === false ? '🔇' : '🔊';
-
-  $('#bAnalyze').onclick = function () {
-    if (!engineReady) { toast('Engine Stockfish belum siap. Tunggu sampai engine selesai dimuat.'); return; }
-    // Jika pencarian sebelumnya sudah selesai tetapi status masih Aktif,
-    // tombol memulai ulang analisis, bukan justru mematikannya.
-    var stalled = analyzing && (!an.job || an.done);
-    if (review.active) {
-      review.active = false;
-      if (eng) eng.stop();
-      renderReview();
-    }
-    if (stalled) { analyzing = true; an = freshAn(); }
-    else analyzing = !analyzing;
-    S.liveAnalysis = analyzing;
-    saveSettings();
-    if (analyzing) an = freshAn();
-    scheduleEngine();
-    renderLines();
-  };
-
-  $('#bReview').onclick = startReview;
-  $('#reviewDepth').value = String(S.reviewDepth || 14);
-  $('#reviewDepth').onchange = function () { S.reviewDepth = clamp(Number(this.value) || 14, 8, 30); saveSettings(); };
-
-  function newGame(fen) {
-    try { game = new C.Game(fen || C.START_FEN); } catch (e) { toast('FEN tidak valid: ' + e.message, 3600); return false; }
-    paused = false; S.play.on = false;
-
-    // Buang seluruh hasil dari permainan sebelumnya agar tidak ada badge,
-    // klasifikasi, atau laporan lama yang terbawa ke papan baru.
-    moveGrades = Object.create(null); evalCache = Object.create(null); clsAttempts = Object.create(null); termChecked = Object.create(null);
-    lastOpeningName = '';
-    if (clsTimer) { clearTimeout(clsTimer); clsTimer = 0; }
-    review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
-    reviewPlayers = { white: 'Putih', black: 'Hitam' };
-    an = freshAn();
-
-    selected = -1; selMoves = []; drag = null; promoPending = null;
-    $('#reviewResults').textContent = '';
-    if (eng) { eng.stop(); eng.newGame(); }
-    if (S.play.on) S.flip = S.play.color === 'b';
-    saveSettings(); layoutBoard();
-    afterChange();
-    return true;
-  }
-
-
-  function importPgnText(raw) {
-    var text = String(raw || ''), headers = {}, hm, re = /^\s*\[([A-Za-z0-9_]+)\s+"([^"]*)"\]\s*$/gm;
-    while ((hm = re.exec(text))) headers[hm[1]] = hm[2];
-    var fen = headers.SetUp === '1' && headers.FEN ? headers.FEN : C.START_FEN;
-    var g = new C.Game(fen); g.headers = headers;
-    text = text.replace(/^\s*\[[^\]]*\]\s*$/gm, '');
-    text = text.replace(/\{[^}]*\}/g, ' ').replace(/;[^\r\n]*/g, ' ');
-    // Buang variasi berkurung, termasuk variasi bersarang.
-    var out = '', depth = 0;
-    for (var i = 0; i < text.length; i++) {
-      if (text[i] === '(') { depth++; continue; }
-      if (text[i] === ')') { depth = Math.max(0, depth - 1); continue; }
-      if (!depth) out += text[i];
-    }
-    var tokens = out.replace(/\$\d+/g, ' ').replace(/\r?\n/g, ' ').trim().split(/\s+/);
-    for (var ti = 0; ti < tokens.length; ti++) {
-      var tok = tokens[ti];
-      if (!tok || /^(1-0|0-1|1\/2-1\/2|\*)$/.test(tok) || /^e\.p\.?$/i.test(tok)) continue;
-      tok = tok.replace(/^\d+\.(?:\.\.)?/, '');
-      if (!tok || /^\.+$/.test(tok)) continue;
-      tok = tok.replace(/[!?]+$/g, '').replace(/0-0-0/g, 'O-O-O').replace(/0-0/g, 'O-O');
-      var legal = g.pos.legalMoves(), target = tok.replace(/[+#]+$/g, '');
-      var found = null;
-      for (var mi = 0; mi < legal.length; mi++) {
-        var san = g.pos.san(legal[mi], legal);
-        if (san.replace(/[+#]+$/g, '') === target) { found = legal[mi]; break; }
-      }
-      if (!found) throw new Error('Langkah PGN tidak dikenali pada ply ' + (g.moves.length + 1) + ': ' + tok);
-      g.play(found);
-    }
-    if (!g.moves.length) throw new Error('PGN tidak berisi langkah yang dapat dibaca.');
-    return g;
-  }
-
-  function copyText(t) {
-    if (A && A.copy) { A.copy(t); return; }
-    if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { toast('Disalin'); }, function () { toast('Gagal menyalin'); });
-  }
-  function pasteText(cb) {
-    if (A && A.paste) { cb(String(A.paste() || '')); return; }
-    if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(cb, function () { cb(''); });
-    else cb('');
-  }
-
-  // Papan Baru = setelan awal INSTAN. Catatan: WebView Android tanpa WebChromeClient membuat
-  // window.confirm() selalu mengembalikan false tanpa menampilkan dialog, sehingga tombol ini dulu
-  // tidak berbuat apa-apa bila sudah ada langkah. Karena itu tidak memakai confirm lagi.
-  $('#bNew').onclick = function () {
-    if (newGame()) toast('Papan baru: kembali ke posisi awal');
-  };
-  $('#bTakeback').onclick = function () {
-    if (!game.moves.length) return;
-    game.goto(game.moves.length - 1);
-    game.moves.length = game.index;
-    afterChange();
-  };
-  function loadPositionText() {
-    var type = $('#positionType').value, raw = $('#positionText').value.trim();
-    if (!raw) { toast('Tempel teks PGN atau FEN terlebih dahulu'); return; }
-    try {
-      if (type === 'fen') { if (newGame(raw)) toast('FEN berhasil dimuat'); }
-      else {
-        var imported = importPgnText(raw); game = imported;
-        reviewPlayers = { white: imported.headers && imported.headers.White || 'Putih',
-          black: imported.headers && imported.headers.Black || 'Hitam' };
-        game.goto(game.moves.length);
-        review = { active:false, done:false, index:0, scores:[], best:[], rows:[], moves:[], fen:'', depth:14 };
-        if (eng) { eng.stop(); eng.newGame(); } afterChange();
-        toast('PGN berhasil dimuat · ' + game.moves.length + ' langkah');
-      }
-    } catch (e) { toast((type === 'fen' ? 'FEN' : 'PGN') + ' tidak valid: ' + e.message, 4200); }
-  }
-  function exportPositionText() { $('#positionText').value = $('#positionType').value === 'fen' ? game.pos.fen() : game.pgn(); }
-  $('#bLoadText').onclick = loadPositionText;
-  $('#bExportText').onclick = exportPositionText;
-  $('#bCopyText').onclick = function () { copyText($('#positionText').value || ($('#positionType').value === 'fen' ? game.pos.fen() : game.pgn())); };
-  $('#bCopyFen').onclick = function () { $('#positionType').value='fen'; exportPositionText(); copyText($('#positionText').value); };
-  $('#bPasteFen').onclick = function () { $('#positionType').value='fen'; loadPositionText(); };
-  $('#bCopyPgn').onclick = function () { $('#positionType').value='pgn'; exportPositionText(); copyText($('#positionText').value); };
-  $('#bImportPgn').onclick = function () { $('#positionType').value='pgn'; loadPositionText(); };
-  $('#bSharePgn').onclick = function () { if (A && A.share) A.share(game.pgn()); else copyText(game.pgn()); };
-
-  function addManualMoves() {
-    var raw = $('#manualMove').value.trim(); if (!raw) return;
-    var tokens = raw.split(/[\s,]+/).filter(Boolean), added = 0, candidate = new C.Game(game.startFen);
-    try {
-      for (var replay=0; replay<game.index; replay++) { var prior=candidate.pos.parseUci(game.moves[replay].uci); if (!prior) throw new Error('Riwayat langkah saat ini rusak'); candidate.play(prior); }
-      for (var i=0;i<tokens.length;i++) {
-        var tok=tokens[i].replace(/^\d+\.(?:\.\.)?/, '').replace(/[!?+#]+$/g,''); if (!tok) continue;
-        var legal=candidate.pos.legalMoves(), move=null;
-        if (/^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(tok)) move=candidate.pos.parseUci(tok.toLowerCase(),legal);
-        if (!move) { var target=tok.replace(/0-0-0/g,'O-O-O').replace(/0-0/g,'O-O');
-          for(var j=0;j<legal.length;j++) if(candidate.pos.san(legal[j],legal).replace(/[+#]+$/g,'')===target){move=legal[j];break;}
-        }
-        if (!move) throw new Error('Langkah tidak legal/tidak dikenal: '+tok);
-        candidate.play(move); added++;
-      }
-      if (!added) throw new Error('Tidak ada langkah yang dikenali');
-      game = candidate; $('#manualMove').value=''; afterChange(); toast(added+' langkah ditambahkan');
-    } catch(e) { toast(e.message,3800); }
-  }
-  $('#bAddMove').onclick = addManualMoves;
-  $('#manualMove').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();addManualMoves();}});
-
-  /* ---------------------------------------------------------------- tab */
-  Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) {
-    b.onclick = function () {
-      Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (x) { x.classList.toggle('on', x === b); });
-      Array.prototype.forEach.call(document.querySelectorAll('.tabbody'), function (x) { x.classList.toggle('on', x.id === 'tab-' + b.dataset.tab); });
-      if (b.dataset.tab === 'console') { renderConsole(true); }
-      if (b.dataset.tab === 'engine') renderEngineSettings();
-    };
-  });
-
-  /* ------------------------------------------------- pengaturan mesin UI */
-  var HIDDEN_OPTS = { 'Debug Log File': 1, 'NumaPolicy': 1, 'EvalFile': 1, 'Threads': 1, 'Hash': 1, 'MultiPV': 1, 'Skill Level': 1,
-    'UCI_LimitStrength': 1, 'UCI_Elo': 1, 'UCI_Chess960': 1, 'Ponder': 1 };
-
-  function field(label, hint, control) {
-    var f = h('div', 'field'), l = h('label');
-    l.appendChild(document.createTextNode(label));
-    if (hint) l.appendChild(h('span', 'hint', hint));
-    f.appendChild(l); f.appendChild(control);
-    return f;
-  }
-  function mkSwitch(on, cb) {
-    var w = h('span', 'sw'), i = h('input'); i.type = 'checkbox'; i.checked = !!on;
-    i.onchange = function () { cb(i.checked); };
-    w.appendChild(i); w.appendChild(h('i'));
-    return w;
-  }
-  function mkSelect(options, value, cb) {
-    var s = h('select');
-    options.forEach(function (o) {
-      var op = h('option', '', o[1]); op.value = String(o[0]); if (String(o[0]) === String(value)) op.selected = true; s.appendChild(op);
-    });
-    s.onchange = function () { cb(s.value); };
-    return s;
-  }
-  function mkNumber(value, min, max, cb) {
-    var i = h('input'); i.type = 'number'; i.value = value; i.min = min; i.max = max; i.inputMode = 'numeric';
-    i.onchange = function () { var v = clamp(Number(i.value) || min, min, max); i.value = v; cb(v); };
-    return i;
-  }
-  function mkRange(value, min, max, step, fmt, cb) {
-    var box = h('span', 'row'), r = h('input'), v = h('span', 'val', fmt(value));
-    r.type = 'range'; r.min = min; r.max = max; r.step = step; r.value = value;
-    r.oninput = function () { v.textContent = fmt(Number(r.value)); };
-    r.onchange = function () { cb(Number(r.value)); };
-    box.style.flex = '1.6'; r.style.flex = '1';
-    box.appendChild(r); box.appendChild(v);
-    return box;
-  }
-  function section(title) { var s = h('div', 'sect'); s.appendChild(h('h3', '', title)); return s; }
-
-  function applyEngineOptions() {
-    if (!eng) return;
-    var o = {}, k;
-    for (k in S.opts) o[k] = S.opts[k];
-    o.Threads = S.threads; o.Hash = S.hash;
-    eng.setOptions(o);
-  }
-  function settingChanged(restart) {
-    saveSettings(); applyEngineOptions();
-    if (restart) { an = freshAn(); scheduleEngine(); renderLines(); renderArrows(); }
-  }
-
-  function renderEngineSettings() {
-    var root = $('#engineSettings'), scrollTop = $('#tab-engine').scrollTop;
-    root.textContent = '';
-    var sA = section('Analisis');
-    sA.appendChild(field('Jumlah line (MultiPV)', 'Variasi terbaik yang ditampilkan sekaligus',
-      mkRange(S.multipv, 1, 10, 1, String, function (v) { S.multipv = v; settingChanged(true); })));
-    sA.appendChild(field('Batas analisis', 'Berhenti sendiri bila batas tercapai',
-      mkSelect([['inf', 'Tanpa batas'], ['depth', 'Depth'], ['time', 'Waktu (detik)']], S.limitMode, function (v) { S.limitMode = v; settingChanged(true); renderEngineSettings(); })));
-    if (S.limitMode === 'depth') sA.appendChild(field('Depth', null, mkNumber(S.limitDepth, 1, 99, function (v) { S.limitDepth = v; settingChanged(true); })));
-    if (S.limitMode === 'time') sA.appendChild(field('Detik per posisi', null, mkNumber(S.limitTime, 1, 3600, function (v) { S.limitTime = v; settingChanged(true); })));
-    sA.appendChild(field('Thread', 'HP ini punya ' + cores + ' inti. Terlalu banyak membuat HP panas.',
-      mkRange(S.threads, 1, cores, 1, String, function (v) { S.threads = v; settingChanged(true); })));
-    sA.appendChild(field('Memori hash', 'Terlalu besar bisa membuat sistem menutup aplikasi',
-      mkSelect([[16, '16 MB'], [32, '32 MB'], [64, '64 MB'], [128, '128 MB'], [256, '256 MB'], [512, '512 MB'], [1024, '1 GB']], S.hash, function (v) { S.hash = Number(v); settingChanged(true); })));
-    root.appendChild(sA);
-
-    var sP = section('Main lawan mesin');
-    sP.appendChild(field('Aktifkan', 'Mesin membalas setiap langkah Anda', mkSwitch(S.play.on, function (v) {
-      S.play.on = v; if (v) { S.flip = S.play.color === 'b'; layoutBoard(); } saveSettings(); renderBoard(); scheduleEngine(); renderEngineSettings();
-    })));
-    sP.appendChild(field('Anda bermain sebagai', null, mkSelect([['w', 'Putih'], ['b', 'Hitam']], S.play.color, function (v) {
-      S.play.color = v; S.flip = v === 'b'; saveSettings(); layoutBoard(); renderBoard(); scheduleEngine();
-    })));
-    sP.appendChild(field('Batasi kekuatan (Elo)', 'Mati = kekuatan Skill Level di bawah', mkSwitch(S.play.limitStrength, function (v) {
-      S.play.limitStrength = v; saveSettings(); renderEngineSettings(); scheduleEngine();
-    })));
-    var eo = eng && eng.options['UCI_Elo'], emin = eo ? eo.min : 1320, emax = eo ? eo.max : 3190;
-    if (S.play.limitStrength) sP.appendChild(field('Elo mesin', null, mkRange(clamp(S.play.elo, emin, emax), emin, emax, 10, String, function (v) { S.play.elo = v; saveSettings(); scheduleEngine(); })));
-    else sP.appendChild(field('Skill Level (0–20)', null, mkRange(S.play.skill, 0, 20, 1, String, function (v) { S.play.skill = v; saveSettings(); scheduleEngine(); })));
-    sP.appendChild(field('Mesin berpikir', null, mkSelect([['time', 'Per waktu'], ['depth', 'Per depth']], S.play.mode, function (v) { S.play.mode = v; saveSettings(); renderEngineSettings(); })));
-    if (S.play.mode === 'time') sP.appendChild(field('Milidetik per langkah', null, mkNumber(S.play.time, 100, 120000, function (v) { S.play.time = v; saveSettings(); })));
-    else sP.appendChild(field('Depth per langkah', null, mkNumber(S.play.depth, 1, 60, function (v) { S.play.depth = v; saveSettings(); })));
-    sP.appendChild(h('div', 'small muted', 'Pengaturan kekuatan hanya berlaku saat mesin bermain. Analisis selalu memakai kekuatan penuh.'));
-    sP.lastChild.style.padding = '4px 0 10px';
-    root.appendChild(sP);
-
-    var sN = section('Jaringan NNUE (otak evaluasi)');
-    nets.forEach(function (n) {
-      var r = h('div', 'netrow');
-      r.appendChild(h('div', 'nm', n.name + '  ·  ' + (n.size / 1048576).toFixed(0) + ' MB' + (n.isDefault ? '  ·  bawaan' : '')));
-      if (n.active) r.appendChild(h('span', 'chip ok', 'aktif'));
-      else {
-        var use = h('button', '', 'Pakai'); use.onclick = function () { useNet(n.name); }; r.appendChild(use);
-        if (!n.isDefault) { var del = h('button', '', 'Hapus'); del.onclick = function () { deleteNet(n.name); }; r.appendChild(del); }
-      }
-      sN.appendChild(r);
-    });
-    if (!nets.length) sN.appendChild(h('div', 'small muted', A ? 'Belum ada jaringan.' : 'Hanya tersedia di aplikasi Android.'));
-    var imp = h('button', '', 'Impor berkas .nnue…'); imp.style.margin = '10px 0 12px'; imp.disabled = !A;
-    imp.onclick = function () { A.importNet(); };
-    sN.appendChild(imp);
-    sN.appendChild(h('div', 'small muted', 'Hanya jaringan yang cocok dengan Stockfish 19 yang bisa dipakai. Jaringan yang tidak cocok akan membuat mesin berhenti; aplikasi lalu kembali ke jaringan bawaan saat dibuka ulang.'));
-    sN.lastChild.style.padding = '0 0 10px';
-    root.appendChild(sN);
-
-    var sV = section('Tampilan');
-    sV.appendChild(field('Move Classification', 'Otomatis menilai setiap langkah · depth 16 (maks 3 dtk/posisi), Brilliant/Great/Blunder diverifikasi depth 20, MultiPV 2', mkSwitch(S.moveClassification !== false, function (v) {
-      S.moveClassification = v; saveSettings();
-      if (v) regradeAll();
-      scheduleEngine();
-      renderBoard();
-    })));
-    sV.appendChild(field('Volume sound effect', 'Atur kekuatan suara efek (0–100%)', mkRange(clamp(Number(S.soundVolume==null?62:S.soundVolume),0,100), 0, 100, 1, function(v){return v+'%';}, function(v){S.soundVolume=v;saveSettings();} )));
-    sV.appendChild(field('Animasi gerak bidak', 'Aktifkan atau matikan animasi perpindahan, tangkapan, rokade, dan promosi.', mkSwitch(S.animate !== false, function(v){S.animate=v;saveSettings();} )));
-    sV.appendChild(field('Kecepatan animasi', 'Cepat, normal, atau lambat.', mkSelect([['fast','Cepat'],['normal','Normal'],['slow','Lambat']], S.animSpeed || 'normal', function(v){S.animSpeed=v;saveSettings();} )));
-    sV.appendChild(field('Panah langkah', null, mkSwitch(S.arrows, function (v) { S.arrows = v; saveSettings(); renderArrows(); })));
-    sV.appendChild(field('Mode panah', 'Top Lanjutan = langkah terbaik selanjutnya · Top Alternatif = langkah terbaik di posisi sebelumnya', mkSelect([['continuation','Top Lanjutan'],['alternative','Top Alternatif']], S.arrowMode, function(v){S.arrowMode=v;settingChanged(true);})));
-    sV.appendChild(field('Sembunyikan Brilliant', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideBrilliant, function(v){S.hideBrilliant=v;saveSettings();renderBoard();renderReview();})));
-    sV.appendChild(field('Sembunyikan Great', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideGreat, function(v){S.hideGreat=v;saveSettings();renderBoard();renderReview();})));
-    sV.appendChild(field('Sembunyikan Book', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideBook, function(v){S.hideBook=v;saveSettings();renderBoard();renderReview();})));
-    sV.appendChild(field('Koordinat papan', null, mkSwitch(S.coords, function (v) { S.coords = v; saveSettings(); layoutBoard(); renderBoard(); })));
-    sV.appendChild(h('div','small muted','Bidak menggunakan gambar dari paket aset yang kamu kirim.'));
-    root.appendChild(sV);
-
-    // Semua opsi UCI yang dilaporkan mesin
-    var det = h('details', 'sect'), sum = h('summary', '', 'Semua opsi UCI (lanjutan)');
-    det.appendChild(sum);
-    var any = false;
-    if (eng) eng.order.forEach(function (name) {
-      if (HIDDEN_OPTS[name]) return;
-      var o = eng.options[name]; any = true;
-      var cur = S.opts[name] !== undefined ? S.opts[name] : o.def, ctl;
-      if (o.type === 'check') ctl = mkSwitch(cur === 'true', function (v) { S.opts[name] = String(v); settingChanged(true); });
-      else if (o.type === 'spin') ctl = mkNumber(cur, o.min, o.max, function (v) { S.opts[name] = String(v); settingChanged(true); });
-      else if (o.type === 'combo') ctl = mkSelect(o.vars.map(function (v) { return [v, v]; }), cur, function (v) { S.opts[name] = v; settingChanged(true); });
-      else if (o.type === 'button') { ctl = h('button', '', 'Jalankan'); ctl.onclick = function () { eng.pressButton(name); toast(name + ' dijalankan'); }; }
-      else {
-        ctl = h('input'); ctl.type = 'text'; ctl.value = cur; ctl.setAttribute('autocapitalize', 'off');
-        ctl.onchange = function () { S.opts[name] = ctl.value; settingChanged(true); };
-      }
-      det.appendChild(field(name, o.type + (o.type === 'spin' ? ' (' + o.min + '–' + o.max + ')' : ''), ctl));
-    });
-    if (!any) det.appendChild(h('div', 'small muted', 'Opsi muncul setelah mesin siap.'));
-    var rst = h('button', '', 'Reset opsi lanjutan ke bawaan'); rst.style.margin = '8px 0 12px';
-    rst.onclick = function () {
-      var o = {};
-      Object.keys(S.opts).forEach(function (k) { if (eng.options[k]) o[k] = eng.options[k].def; });
-      S.opts = {}; saveSettings(); eng.setOptions(o); renderEngineSettings(); toast('Opsi dikembalikan'); scheduleEngine();
-    };
-    det.appendChild(rst);
-    root.appendChild(det);
-    $('#tab-engine').scrollTop = scrollTop;
-  }
-
-  /* ------------------------------------------------------- jaringan NNUE */
-  function refreshNets() {
-    if (!A) return;
-    try { nets = JSON.parse(A.nets()); } catch (e) { nets = []; }
-  }
-  function useNet(name) {
-    if (!eng || !engineReady) { toast('Tunggu mesin siap'); return; }
-    var r;
-    try { r = JSON.parse(A.useNet(name)); } catch (e) { toast('Gagal memilih jaringan'); return; }
-    if (!r || !r.path) { toast('Jaringan tidak ditemukan'); return; }
-    toast('Memuat jaringan…', 4000);
-    engineReady = false;
-    eng.loadNet(r.path, function () {
-      engineReady = true;
-      evalCache = Object.create(null); clsAttempts = Object.create(null); moveGrades = Object.create(null);   // jaringan lain = evaluasi lain
-      A.netOk();
-      refreshNets(); renderEngineSettings();
-      toast('Jaringan aktif: ' + name);
-      scheduleEngine(); refreshUi();
-    });
-  }
-  // Dialog konfirmasi di dalam halaman (window.confirm tidak berfungsi di WebView ini).
-  function askConfirm(msg, onYes) {
-    var ov = h('div'), box = h('div'), row = h('div');
-    ov.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:24px';
-    box.style.cssText = 'background:#23262e;color:#fff;border-radius:14px;padding:18px;max-width:340px;width:100%;font-size:15px;line-height:1.4';
-    row.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;margin-top:16px';
-    box.appendChild(h('div', '', msg));
-    function close() { if (ov.parentNode) ov.parentNode.removeChild(ov); }
-    var no = h('button', '', 'Batal'), yes = h('button', 'primary', 'Hapus');
-    no.onclick = close; yes.onclick = function () { close(); onYes(); };
-    row.appendChild(no); row.appendChild(yes); box.appendChild(row); ov.appendChild(box);
-    ov.onclick = function (e) { if (e.target === ov) close(); };
-    document.body.appendChild(ov);
-  }
-  function deleteNet(name) {
-    askConfirm('Hapus ' + name + '?', function () { A.deleteNet(name); refreshNets(); renderEngineSettings(); });
-  }
-  window.onNetImported = function (res) {
-    if (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) { res = {}; } }
-    refreshNets(); renderEngineSettings();
-    if (res && res.ok) toast('Diimpor: ' + res.name); else toast((res && res.error) || 'Impor dibatalkan', 4000);
-  };
-
-  /* -------------------------------------------------------------- konsol */
-  var conLines = [], conDirty = false;
-  function conPush(cls, text) {
-    conLines.push({ cls: cls, text: text });
-    if (conLines.length > 300) conLines.splice(0, conLines.length - 300);
-    if (!conDirty) { conDirty = true; raf(function () { conDirty = false; if ($('#tab-console').classList.contains('on')) renderConsole(); }); }
-  }
-  function renderConsole(force) {
-    var box = $('#conLog');
-    var atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 24 || force;
-    box.textContent = '';
-    var frag = document.createDocumentFragment();
-    conLines.forEach(function (l) { frag.appendChild(h('div', l.cls, l.text)); });
-    box.appendChild(frag);
-    if (atEnd) box.scrollTop = box.scrollHeight;
-  }
-  $('#conForm').addEventListener('submit', function (e) {
-    e.preventDefault();
-    var inp = $('#conIn'), cmd = inp.value.trim();
-    inp.value = '';
-    if (!cmd) return;
-    if (!eng) { conPush('err', 'Mesin belum tersedia.'); return; }
-    var err = eng.userCommand(cmd);
-    if (err) conPush('err', err);
-  });
-
-  /* ----------------------------------------------------- hubungan native */
-  function makeController() {
-    eng = new U.Controller({ send: function (c) { if (A) A.send(c); } }, {
-      onLog: function (dir, line) { conPush(dir === '>' ? 'out' : 'in', dir + ' ' + line); },
-      onInfo: onInfo,
-      onBestMove: onBestMove,
-      onState: function () { refreshUi(); },
-      onOptions: function () { renderEngineSettings(); },
-      onReady: function () {
-        engineReady = true;
-        $('#engVersion').textContent = eng.version + (netInfo ? ' · ' + netInfo.name : '');
-        applyEngineOptions();
-        refreshUi(); renderEngineSettings();
-        scheduleEngine();
-      }
-    });
-  }
-
-  window.onNativeReady = function (info) {
-    if (typeof info === 'string') { try { info = JSON.parse(info); } catch (e) { info = { ok: false, error: 'Data awal rusak' }; } }
-    if (!info.ok) { setChip('bad', 'Mesin gagal dimulai'); $('#engVersion').textContent = info.error || ''; $('#hint').textContent = info.error || 'Mesin gagal dimulai.'; return; }
-    netInfo = info.net;
-    refreshNets();
-    if (info.crashedNet) toast('Jaringan "' + info.crashedNet + '" membuat mesin berhenti, jadi dihapus. Kembali ke jaringan bawaan.', 7000);
-    if (!netInfo || !netInfo.path) { setChip('bad', 'Jaringan NNUE tidak ada'); $('#hint').textContent = 'Berkas jaringan NNUE tidak ditemukan. Impor lewat tab Mesin.'; return; }
-    makeController();
-    eng.boot(netInfo.path);
-  };
-  window.onEngineLines = function (lines) {
-    if (!eng) return;
-    for (var i = 0; i < lines.length; i++) eng.handleLine(lines[i]);
-  };
-  window.onEngineClosed = function () {
-    engineReady = false;
-    if (eng) eng.engineClosed();
-    setChip('bad', 'Mesin berhenti');
-    $('#hint').textContent = 'Mesin berhenti. Jika Anda baru mengganti jaringan NNUE, tutup lalu buka ulang aplikasi.';
-    toast('Mesin berhenti. Buka ulang aplikasi.', 6000);
-    renderLines();
-  };
-  window.onAppPause = function () { paused = true; if (eng && engineReady) eng.stop(); keepAwake(); };
-  window.onAppResume = function () { paused = false; scheduleEngine(); };
-
-  // Pintu uji (hanya aktif bila halaman menyetel window.__AXTEST = {} sebelum memuat skrip).
-  if (window.__AXTEST) window.__AXTEST = { gradeMove: gradeMove, wpOf: wpOf, isSacrifice: isSacrifice, game: function () { return game; },
-    cache: function () { return evalCache; }, openingAt: openingAt, isBookMove: isBookMove, grades: function () { return moveGrades; }, CLS: CLS };
-
-  /* --------------------------------------------------------------- mulai */
-  layoutBoard();
-  renderBoard(); renderMoves(); renderStatus(); renderLines();
-  renderEngineSettings();
-  if (A) A.init();
-  else { setChip('bad', 'Pratinjau (tanpa mesin)'); $('#engVersion').textContent = 'dibuka di browser'; }
-})();
