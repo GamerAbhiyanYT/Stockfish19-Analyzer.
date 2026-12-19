@@ -29,7 +29,7 @@ for (const file of dirs) {
       const m = sanMove(pos, t);
       if (!m) { good = false; console.error(`ILEGAL ${path.basename(file)}:${ln + 1} "${name}" pada "${t}"`); break; }
       const parentKey = pos.fen().split(' ').slice(0, 4).join(' ');
-      (bookMoves[parentKey] || (bookMoves[parentKey] = [])).push(m.uci);
+      (bookMoves[parentKey] || (bookMoves[parentKey] = [])).push(pos.moveUci(m));
       pos.make(m);
       path_keys.push(pos.fen().split(' ').slice(0, 4).join(' '));
     }
