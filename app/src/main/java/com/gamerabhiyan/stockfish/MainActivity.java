@@ -9,6 +9,12 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.provider.Settings;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
+import android.view.View;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
@@ -20,6 +26,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -31,6 +38,7 @@ import java.util.List;
 
 public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 41;
+    private static final int REQ_OVERLAY = 42;
     private static final int BG = 0xFF0F1419;
 
     private WebView web;
@@ -55,6 +63,21 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         web.setBackgroundColor(BG);
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView floating = new TextView(this);
+        floating.setText("FLOAT");
+        floating.setTextColor(Color.WHITE);
+        floating.setTextSize(12);
+        floating.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        floating.setGravity(Gravity.CENTER);
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(0xFF2563EB);
+        pill.setCornerRadius(dp(24));
+        floating.setBackground(pill);
+        floating.setElevation(dp(8));
+        FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(dp(76), dp(42), Gravity.TOP | Gravity.END);
+        fp.setMargins(0, dp(12), dp(12), 0);
+        root.addView(floating, fp);
+        floating.setOnClickListener(v -> openFloatingAnalysis());
         setContentView(root);
 
         // targetSdk 35 = edge-to-edge: beri ruang untuk status bar, navigasi, dan keyboard.
@@ -134,7 +157,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req != REQ_IMPORT) return;
+        if (req == REQ_OVERLAY) {\n            if (Settings.canDrawOverlays(this)) openFloatingAnalysis();\n            else Toast.makeText(this, "Izin jendela mengambang belum diberikan.", Toast.LENGTH_SHORT).show();\n            return;\n        }\n        if (req != REQ_IMPORT) return;
         if (res != RESULT_OK || data == null || data.getData() == null) {
             callJsFn("onNetImported", "{\"ok\":false,\"error\":\"Impor dibatalkan\"}");
             return;
