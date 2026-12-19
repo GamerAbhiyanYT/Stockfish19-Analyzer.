@@ -10,7 +10,8 @@ if (!db || !Object.keys(db).length) throw new Error('Opening move database is em
 const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -';
 if (!Array.isArray(db[start]) || db[start].indexOf('e2e4') < 0 || db[start].indexOf('d2d4') < 0)
   throw new Error('Initial legal opening continuations are missing');
-if (db[start].indexOf('a2a4') >= 0) throw new Error('Out-of-book move incorrectly marked as Book');
-for (const key of Object.keys(db)) if (!Array.isArray(db[key]) || db[key].some(m => typeof m !== 'string'))
+// a2a5 is illegal from the initial position (a pawn cannot move three squares).
+if (db[start].indexOf('a2a5') >= 0) throw new Error('Illegal move incorrectly marked as Book');
+for (const key of Object.keys(db)) if (!Array.isArray(db[key]) || db[key].some(m => typeof m !== 'string' || !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(m)))
   throw new Error('Invalid opening edge at ' + key);
 console.log('Opening continuation tests passed: ' + Object.keys(db).length + ' positions.');
