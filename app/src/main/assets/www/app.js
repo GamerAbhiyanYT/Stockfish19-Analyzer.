@@ -229,8 +229,8 @@
   try { cores = A ? Number(A.cores()) || 4 : (navigator.hardwareConcurrency || 4); } catch (e) { /* default */ }
 
   var DEF = {
-    multipv: 1, threads: Math.max(1, cores), hash: 256, soundEnabled: true, soundVolume: 62, animate: true, animSpeed: 'normal',
-    limitMode: 'inf', limitDepth: 99, limitTime: 3600, reviewDepth: 18,
+    multipv: 4, threads: Math.min(4, Math.max(1, cores)), hash: 256, soundEnabled: true, soundVolume: 62, animate: true, animSpeed: 'normal',
+    limitMode: 'depth', limitDepth: 18, limitTime: 3600, reviewDepth: 18,
     play: { on: false, color: 'w', limitStrength: true, elo: 1500, skill: 10, mode: 'time', time: 1000, depth: 10 },
     opts: {}, flip: false, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', moveClassification: true, liveAnalysis: true, hideBrilliant: false, hideGreat: false, hideBook: false
   };
@@ -239,6 +239,12 @@
     for (k in saved) if (k !== 'play' && k !== 'opts') s[k] = saved[k];
     if (saved.play) for (k in saved.play) s.play[k] = saved.play[k];
     if (saved.opts) s.opts = saved.opts;
+    // Migrasi sekali agar pengguna lama juga menerima default engine terbaru.
+    if (!(Number(saved.engineDefaultsVersion) >= 1)) {
+      s.multipv = 4; s.threads = Math.min(4, Math.max(1, cores)); s.hash = 256;
+      s.limitMode = 'depth'; s.limitDepth = 18; s.reviewDepth = 18;
+      s.engineDefaultsVersion = 1;
+    }
     s.threads = clamp(Number(s.threads) || 1, 1, cores);
     s.reviewDepth = clamp(Number(s.reviewDepth) || 18, 8, 30);
     s.multipv = clamp(Number(s.multipv) || 1, 1, 20);
@@ -626,7 +632,8 @@
    *   bila Live Analysis posisi aktif sudah "matang" (depth >= LIVE_READY) serta memberi jeda CLS.SLICE.
    * - Evaluasi "sebelum" suatu langkah = evaluasi "sesudah" langkah sebelumnya (posisi yang sama),
    *   sehingga tidak ada dua pencarian berbeda yang saling bertabrakan noise-nya. */
-  var CLS = { DEPTH: 16, MIN: 12, LIVE_READY: 12, DEEP: 20, DEEP_OK: 18, TIME_NEW: 3000, TIME_OLD: 2500, TIME_DEEP: 8000, SLICE: 1500 };
+  // Higher verification depths reduce shallow-search mislabels; no silent depth reduction.
+  var CLS = { DEPTH: 20, MIN: 16, LIVE_READY: 16, DEEP: 24, DEEP_OK: 22, TIME_NEW: 5000, TIME_OLD: 4000, TIME_DEEP: 12000, SLICE: 1500 };
   var evalCache = Object.create(null), clsAttempts = Object.create(null), termChecked = Object.create(null);
   var lastClsEnd = 0, clsTimer = 0;
   // Persist only completed Stockfish results; cap storage to keep Android preferences bounded.
@@ -1470,7 +1477,21 @@
 
   /* ----------------------------------------------------------- navigasi */
   function stopAutoplay(){if(autoplayTimer!==null){clearInterval(autoplayTimer);autoplayTimer=null;}autoplay=false;var b=$('#bPlay');if(b){b.textContent='▶';b.title='Putar otomatis';b.classList.remove('playing');}}
-  function stepAutoplay(){if(game.index>=game.moves.length){stopAutoplay();return;}game.goto(game.index+1);afterChange();if(game.index>=game.moves.length)stopAutoplay();}
+  function soundForHistoryMove() {
+    if (game.index <= 0) return;
+    var m = game.moves[game.index - 1];
+    if (!m) return;
+    var status = game.status();
+    if (status) {
+      if (game.pos.inCheck()) { playSound('move-check'); setTimeout(function () { playSound('game-end'); }, 230); }
+      else playSound('game-end');
+    } else if (game.pos.inCheck()) playSound('move-check');
+    else if (m.promo) playSound('promote');
+    else if (m.flags & C.F_CASTLE) playSound('castle');
+    else if (m.flags & (C.F_CAP | C.F_EP)) playSound('capture');
+    else playSound('move-self');
+  }
+  function stepAutoplay(){if(game.index>=game.moves.length){stopAutoplay();return;}game.goto(game.index+1);soundForHistoryMove();afterChange();if(game.index>=game.moves.length)stopAutoplay();}
   function toggleAutoplay(){if(autoplay){stopAutoplay();return;}if(game.index>=game.moves.length)game.goto(0);autoplay=true;var b=$('#bPlay');b.textContent='Ⅱ';b.title='Jeda';b.classList.add('playing');afterChange();autoplayTimer=setInterval(stepAutoplay,850);}
   $('#bStart').onclick = function () { stopAutoplay(); game.goto(0); afterChange(); };
   $('#bPrev').onclick = function () { stopAutoplay(); game.goto(game.index - 1); afterChange(); };
