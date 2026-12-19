@@ -629,6 +629,27 @@
   var CLS = { DEPTH: 16, MIN: 12, LIVE_READY: 12, DEEP: 20, DEEP_OK: 18, TIME_NEW: 3000, TIME_OLD: 2500, TIME_DEEP: 8000, SLICE: 1500 };
   var evalCache = Object.create(null), clsAttempts = Object.create(null), termChecked = Object.create(null);
   var lastClsEnd = 0, clsTimer = 0;
+  // Persist only completed Stockfish results; cap storage to keep Android preferences bounded.
+  var CACHE_STORE_KEY = 'sf19.analysis-cache.v2', CACHE_LIMIT = 320;
+  (function loadPersistentCache() {
+    var savedCache = store.get(CACHE_STORE_KEY, {}) || {};
+    Object.keys(savedCache).forEach(function (key) {
+      var r = savedCache[key];
+      if (r && r.done && Number(r.depth) >= CLS.MIN && r.best && Number.isFinite(r.white) && Array.isArray(r.pv)) evalCache[key] = r;
+    });
+  })();
+  function persistEvalCache() {
+    var keys = Object.keys(evalCache), saved = Object.create(null), kept = 0;
+    keys.sort(function (a, b) { return (evalCache[b].depth || 0) - (evalCache[a].depth || 0); });
+    for (var i = 0; i < keys.length && kept < CACHE_LIMIT; i++) {
+      var r = evalCache[keys[i]];
+      if (!r || !r.done || !Number.isFinite(r.white) || !r.best) continue;
+      saved[keys[i]] = { depth:r.depth, best:r.best, pv:(r.pv || []).slice(0,12), white:r.white,
+        second:r.second, secondMove:r.secondMove, done:true, deep:!!r.deep };
+      kept++;
+    }
+    store.set(CACHE_STORE_KEY, saved);
+  }
   var reviewPlayers = { white:'Putih', black:'Hitam' };
   function reviewScore(sc, turn) {
     if (!sc) return null;
@@ -643,6 +664,17 @@
       moves: game.uciMoves(index), pos: pos, go: 'depth ' + review.depth,
       options: { MultiPV: 2, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
   }
+  // Populate review data from cache only when its completed depth meets the requested depth.
+  function nextReviewIndex(from) {
+    for (var ri = from; ri <= review.moves.length; ri++) {
+      var cached = cacheRec(ri), legalCount = game.positionAt(ri).legalMoves().length;
+      if (!cached || !cached.done || cached.depth < review.depth || (legalCount > 1 && cached.second === null)) return ri;
+      review.scores[ri] = cached.white; review.secondScores[ri] = cached.second;
+      review.best[ri] = cached.best; review.pv = review.pv || []; review.pv[ri] = (cached.pv || []).slice();
+      if (cached.secondMove) { review.secondMoves = review.secondMoves || []; review.secondMoves[ri] = cached.secondMove; }
+    }
+    return review.moves.length + 1;
+  }
   var OPENING_BOOK_LINES = [
     'e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8e7',
     'e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6',
@@ -653,14 +685,26 @@
     'g1f3 d7d5 g2g3 g8f6 f1g2 e7e6 e1g1 f8e7 d2d3 e8g8',
     'c2c4 e7e5 b1c3 g8f6 g2g3 d7d5'
   ].map(function (s) { return s.split(' '); });
-  // Book = posisi sesudah langkah ada di jalur teori (openings.js: database ECO). Cadangan: daftar kecil di atas.
+  // A move is Book only while the complete game prefix follows legal database edges.
+  // Reaching a known/transposed position after leaving theory never re-enables Book.
   function isBookMove(index, uci) {
-    var BK = window.OPENING_BOOK;
-    if (BK && index < 40 && index < game.moves.length && BK[keyAt(index + 1)]) return true;
-    var prefix = game.uciMoves(index).concat([uci]);
-    return prefix.length <= 10 && OPENING_BOOK_LINES.some(function (line) {
-      return prefix.length <= line.length && prefix.every(function (m, i) { return line[i] === m; });
+    if (index < 0 || index >= 40 || game.startFen !== C.START_FEN) return false;
+    var prefix = game.uciMoves(index), BK = window.OPENING_BOOK_MOVES;
+    if (!BK) return OPENING_BOOK_LINES.some(function (line) {
+      var seq = prefix.concat([uci]);
+      return seq.length <= line.length && seq.every(function (m, i) { return line[i] === m; });
     });
+    var pos;
+    try { pos = C.Position.fromFen(game.startFen); } catch (e) { return false; }
+    for (var i = 0; i <= prefix.length; i++) {
+      var move = i < prefix.length ? prefix[i] : uci;
+      var allowed = BK[pos.fen().split(' ').slice(0, 4).join(' ')];
+      if (!allowed || allowed.indexOf(move) < 0) return false;
+      var parsed = pos.parseUci(move);
+      if (!parsed) return false;
+      pos.make(parsed);
+    }
+    return true;
   }
   // Expected score 0..1 dari evaluasi centipawn. Aproksimasi, bukan rumus internal Chess.com.
   function expectedPoints(cp) { cp=Math.max(-1500,Math.min(1500,cp)); return 1/(1+Math.exp(-cp/240)); }
@@ -761,8 +805,9 @@
   function gradeMove(before, uci, isBest, bestPv, moverBefore, moverAfter, moverSecond, index, solid) {
     var wB = wpOf(moverBefore), wA = wpOf(moverAfter);
     var loss = isBest ? 0 : Math.max(0, expectedPoints(moverBefore) - expectedPoints(moverAfter)), near = isBest || loss <= 0.02;
+    // Opening Classification is independent from engine loss and prior move labels.
+    if (isBookMove(index, uci)) return ['Book', '▤', 'book'];
     if (before.legalMoves().length === 1) return ['Forced', '↗', 'forced'];
-    if (isBookMove(index, uci) && loss <= 0.05) return ['Book', '▤', 'book'];
     var wS = (moverSecond === null || moverSecond === undefined) ? null : wpOf(moverSecond);
     var recap = isRecapture(index), pend = false;
     // Brilliant: langkah terbaik/hampir terbaik dengan pengorbanan nyata yang bertahan di PV,
@@ -842,12 +887,13 @@
 
   function cacheMerge(key, rec) {
     var old = evalCache[key];
-    if (!old) { evalCache[key] = rec; return true; }
+    if (!old) { evalCache[key] = rec; if (rec.done) persistEvalCache(); return true; }
     if (old.terminal) return false;
     var deeper = rec.depth > old.depth || (rec.depth === old.depth && old.second === null && rec.second !== null);
     rec.done = !!(rec.done || old.done); rec.deep = !!(rec.deep || old.deep);
-    if (deeper || (rec.deep && !old.deep)) { evalCache[key] = rec; return true; }
+    if (deeper || (rec.deep && !old.deep)) { evalCache[key] = rec; if (rec.done) persistEvalCache(); return true; }
     old.done = rec.done; old.deep = rec.deep;
+    if (rec.done) persistEvalCache();
     return false;
   }
 
@@ -1101,7 +1147,9 @@
     review = { active: true, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [],
       moves: game.uciMoves(game.moves.length), fen: game.startFen,
       depth: clamp(Number(S.reviewDepth) || 18, 8, 30) };
-    eng.search(reviewJob(0));
+    review.index = nextReviewIndex(0);
+    if (review.index <= review.moves.length) eng.search(reviewJob(review.index));
+    else finishReview();
     keepAwake();
     renderReview();
   }
@@ -1339,6 +1387,7 @@
         review.rows[n] = reviewRowFor(n);
         renderBoard(); renderMoves();
       }
+      review.index = nextReviewIndex(review.index);
       if (review.index <= review.moves.length) eng.search(reviewJob(review.index));
       else finishReview();
       renderReview();
@@ -1762,7 +1811,8 @@
     engineReady = false;
     eng.loadNet(r.path, function () {
       engineReady = true;
-      evalCache = Object.create(null); clsAttempts = Object.create(null); moveGrades = Object.create(null);   // jaringan lain = evaluasi lain
+      evalCache = Object.create(null); clsAttempts = Object.create(null); moveGrades = Object.create(null);
+      store.set(CACHE_STORE_KEY, {});   // network NNUE berbeda = cache evaluasi berbeda
       A.netOk();
       refreshNets(); renderEngineSettings();
       toast('Jaringan aktif: ' + name);
