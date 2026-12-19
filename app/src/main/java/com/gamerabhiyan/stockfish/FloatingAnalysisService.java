@@ -36,7 +36,7 @@ import java.util.Locale;
 
 public class FloatingAnalysisService extends Service {
     private static final String CHANNEL = "floating_chess_analysis";
-    private static final int NOTIFICATION_ID = 19019;
+    private static final int NOTIFICATION_ID = 19019;\n    private static volatile boolean active;\n    public static boolean isActive() { return active; }
     private final Handler main = new Handler(Looper.getMainLooper());
     private WindowManager wm;
     private View panel;
