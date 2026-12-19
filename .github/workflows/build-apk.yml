@@ -35,6 +35,7 @@ jobs:
           node --check app/src/main/assets/www/assets.js
           node tools/perft_test.js
           node tools/engine_test.js
+          node tools/opening_test.js
       - name: Bangun APK (mengunduh jaringan NNUE resmi + kompilasi Stockfish dengan NDK)
         run: |
           chmod +x gradlew
