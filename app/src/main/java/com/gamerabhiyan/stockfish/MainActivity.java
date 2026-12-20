@@ -320,6 +320,8 @@ public class MainActivity extends Activity {
         Intent service = new Intent(this, FloatingAnalysisService.class);
         if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(service);
         else startService(service);
+        // Aplikasi utama masuk latar (onPause menghentikan pencarian) supaya mesin diserahkan bersih ke jendela float.
+        moveTaskToBack(true);
     }
 
     private void bootEngine() {
