@@ -37,10 +37,12 @@
     out(lines);
   }
   function stopSearch() {
-    clearInterval(eng.timer); eng.searching = false;
+    clearInterval(eng.timer); clearTimeout(eng.tmo); eng.searching = false;
     out(['bestmove ' + legalFirst(1).first]);
   }
+  window.__floatOpened = 0;
   window.Android = {
+    openFloat: function () { window.__floatOpened++; },
     init: function () {
       setTimeout(function () {
         window.onNativeReady(JSON.stringify({ ok: true, fresh: true, cores: 8, net: { name: 'nn-1a298aa575a0.nnue', path: '/data/nets/nn-1a298aa575a0.nnue' } }));
@@ -55,10 +57,11 @@
       else if (w[0] === 'setoption') { var m = /name (.+?)(?: value (.*))?$/.exec(cmd); if (m[1] === 'MultiPV') eng.mpv = Number(m[2]); if (eng.searching) out(['<<DEADLOCK>>']); }
       else if (w[0] === 'go') {
         if (w[1] === 'depth' && Number(w[2]) <= 1) { out(['info depth 1 multipv 1 score cp 10 nodes 20 pv e2e4', 'bestmove e2e4']); return; }
+        clearInterval(eng.timer); clearTimeout(eng.tmo);     // timer pencarian lama tidak boleh mematikan pencarian baru
         eng.searching = true; eng.depth = 0;
         eng.timer = setInterval(tick, 40);
-        if (w[1] === 'movetime') setTimeout(function () { if (eng.searching) stopSearch(); }, 150);
-        if (w[1] === 'depth') setTimeout(function () { if (eng.searching) stopSearch(); }, 300);
+        if (w[1] === 'movetime') eng.tmo = setTimeout(function () { if (eng.searching) stopSearch(); }, 150);
+        if (w[1] === 'depth') eng.tmo = setTimeout(function () { if (eng.searching) stopSearch(); }, 300);
       }
       else if (w[0] === 'stop') { if (eng.searching) stopSearch(); }
       else if (w[0] === 'd') out(['', ' +---+', 'Fen: x']);
