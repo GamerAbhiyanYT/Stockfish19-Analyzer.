@@ -107,6 +107,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // Setelah overlay ditutup, kembalikan aliran output ke WebView utama.
+        if (!FloatingAnalysisService.isActive() && EngineBridge.isStarted()) {
+            EngineBridge.setListener(new EngineBridge.Listener() {
+                @Override public void onLine(String line) { pumpEngineOutput(line); }
+                @Override public void onClosed() { callJs("onEngineClosed()"); }
+            });
+        }
         callJs("onAppResume()");
     }
 
