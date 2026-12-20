@@ -18,7 +18,9 @@
     if (parts[1] === 'startpos') fen = C.START_FEN;
     var p = C.Position.fromFen(fen);
     moves.forEach(function (u) { p.make(p.parseUci(u)); });
-    var ls = p.legalMoves(), m = ls[(k - 1) % ls.length], q = p.clone();
+    var ls = p.legalMoves();
+    if (!ls.length) return { first: '(none)', pv: [], none: true };
+    var m = ls[(k - 1) % ls.length], q = p.clone();
     q.make(m); var r = q.legalMoves()[0];
     return { first: p.moveUci(m), pv: [p.moveUci(m)].concat(r ? [q.moveUci(r)] : []) };
   }
@@ -28,6 +30,7 @@
     var lines = [];
     for (var k = 1; k <= eng.mpv; k++) {
       var l = legalFirst(k);
+      if (l.none) { if (k === 1) lines.push('info depth 0 score mate 0'); break; }
       lines.push('info depth ' + eng.depth + ' seldepth ' + (eng.depth + 4) + ' multipv ' + k + ' score cp ' + (30 - 10 * k + eng.depth) +
         ' wdl 300 600 100 nodes ' + eng.depth * 5000 + ' nps 900000 hashfull 4 tbhits 0 time ' + eng.depth * 7 + ' pv ' + l.pv.join(' '));
     }

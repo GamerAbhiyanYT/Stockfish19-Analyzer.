@@ -16,8 +16,8 @@ const check = (n, c) => { console.log((c ? 'OK   ' : 'GAGAL') + ' ' + n); if (!c
   const run = (deep) => page.evaluate((deep) => {
     const T = window.__AXTEST, c = T.cache();
     const put = (n, rec) => { c[T.keyAt(n)] = Object.assign({ pv: [], second: null, secondMove: null, done: true, deep: deep, terminal: false }, rec); };
-    put(3, { depth: deep ? 20 : 15, best: 'b8c6', white: 30 });
-    put(4, { depth: deep ? 20 : 15, best: 'g1f3', white: 600 });
+    put(3, { depth: deep ? T.CLS.DEEP_OK + 2 : T.CLS.DEEP_OK - 1, best: 'b8c6', white: 30 });
+    put(4, { depth: deep ? T.CLS.DEEP_OK + 2 : T.CLS.DEEP_OK - 1, best: 'g1f3', white: 600 });
     T.regradeAll();
     const g = T.grades()[3];
     return g && { cls: g.cls, pending: g.pending, verified: g.verified };
