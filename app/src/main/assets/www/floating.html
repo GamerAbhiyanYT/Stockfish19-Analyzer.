@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#18202b;color:#edf3fa;font:13px Arial,sans-serif;padding:8px}
+.toolbar{display:flex;gap:5px;align-items:center;margin-bottom:7px}.toolbar button,.actions button,.promo button{border:0;border-radius:7px;padding:8px 9px;background:#304052;color:#fff;font-weight:600}.toolbar .grow{flex:1}
+#board{width:100%;aspect-ratio:1;display:grid;grid-template-columns:repeat(8,1fr);border:2px solid #aab5c1;border-radius:4px;overflow:hidden;touch-action:manipulation}
+.sq{position:relative;display:flex;align-items:center;justify-content:center;font-size:clamp(25px,8vw,39px);line-height:1;user-select:none}.light{background:#e8dfca}.dark{background:#78917e}.selected{box-shadow:inset 0 0 0 4px #f5d547}.target:after{content:'';width:25%;height:25%;border-radius:50%;background:#223c;position:absolute}.capture:after{content:'';position:absolute;inset:3px;border:4px solid #223c;border-radius:50%}
+.coords{position:absolute;left:2px;top:1px;font-size:8px;color:#26352d}.actions{display:flex;gap:5px;margin:7px 0}.actions button{flex:1;font-size:11px}.primary{background:#2563eb!important}
+#status{color:#9ec5f7;margin:5px 0}#eval{font-size:17px;font-weight:bold;margin:3px 0}#lines{background:#101720;border-radius:7px;padding:7px;min-height:62px;max-height:112px;overflow:auto;font:11px monospace;white-space:pre-wrap;word-break:break-word}
+#promo{display:none;gap:6px;align-items:center;margin:6px 0}#promo button{font-size:18px;flex:1}
+</style></head><body>
+<div class="toolbar"><b>♟ STOCKFISH FLOAT</b><span class="grow"></span><button id="flip">⟳</button></div>
+<div id="board"></div>
+<div id="promo"><span>Promosi:</span><button data-p="q">♕</button><button data-p="r">♖</button><button data-p="b">♗</button><button data-p="n">♘</button></div>
+<div class="actions"><button id="undo">↶ Undo</button><button id="reset">Reset</button><button id="analyze" class="primary">ANALISIS</button><button id="stop">STOP</button></div>
+<div id="status">Menyiapkan Stockfish…</div><div id="eval">Evaluasi: —</div><div id="lines">Gerakkan bidak, lalu tekan ANALISIS.</div>
+<script src="chess.js"></script>
+<script>
+(function(){
+const START=Chess.START_FEN, glyph={1:['♙','♟'],2:['♘','♞'],3:['♗','♝'],4:['♖','♜'],5:['♕','♛'],6:['♔','♚']};
+let pos=Chess.Position.fromFen(START), history=[], selected=-1, legal=[], flipped=false, pending=null, lines={};
+const board=document.getElementById('board'), status=document.getElementById('status'), out=document.getElementById('lines'), evalBox=document.getElementById('eval');
+function squareName(i){return Chess.sqName(i)}
+function draw(){
+ board.innerHTML=''; let ms=pos.legalMoves();
+ for(let n=0;n<64;n++){let f=flipped?7-(n%8):n%8, r=flipped?Math.floor(n/8):7-Math.floor(n/8), sq=r*8+f, p=pos.board[sq];
+ let el=document.createElement('div');el.className='sq '+(((f+r)&1)?'dark':'light');
+ if(sq===selected)el.classList.add('selected');
+ let m=ms.find(x=>x.from===selected&&x.to===sq);if(m)el.classList.add(m.flags&Chess.F_CAP?'capture':'target');
+ if(p)el.textContent=glyph[Chess.typeOf(p)][Chess.colorOf(p)];
+ if(n%8===0){let c=document.createElement('span');c.className='coords';c.textContent=flipped?String(r+1):String(r+1);el.appendChild(c)}
+ el.addEventListener('click',()=>tap(sq));board.appendChild(el);
+ }
+}
+function tap(sq){
+ if(selected>=0){let m=legal.find(x=>x.from===selected&&x.to===sq);if(m){if(m.promo){pending=m;document.getElementById('promo').style.display='flex';return}play(m);return}}
+ if(pos.board[sq]&&Chess.colorOf(pos.board[sq])===pos.turn){selected=sq;legal=pos.legalMoves();draw()}else{selected=-1;draw()}
+}
+function play(m){history.push(pos.fen());pos.make(m);selected=-1;legal=[];document.getElementById('promo').style.display='none';draw();status.textContent='Posisi diperbarui • '+(pos.turn?'Giliran hitam':'Giliran putih');}
+document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{if(!pending)return;let types={q:Chess.Q,r:Chess.R,b:Chess.B,n:Chess.N};pending.promo=types[b.dataset.p];play(pending);pending=null});
+document.getElementById('undo').onclick=()=>{if(!history.length)return;pos=Chess.Position.fromFen(history.pop());selected=-1;draw();status.textContent='Langkah dibatalkan.'};
+document.getElementById('reset').onclick=()=>{pos=Chess.Position.fromFen(START);history=[];selected=-1;draw();status.textContent='Posisi awal dipulihkan.';out.textContent='Gerakkan bidak, lalu tekan ANALISIS.';evalBox.textContent='Evaluasi: —'};
+document.getElementById('flip').onclick=()=>{flipped=!flipped;draw()};
+document.getElementById('analyze').onclick=()=>{if(window.Floating)Floating.analyze(pos.fen());status.textContent='Analisis berjalan • target Depth 18';out.textContent='Menghitung variasi…'};
+document.getElementById('stop').onclick=()=>{if(window.Floating)Floating.stop();status.textContent='Menghentikan analisis…'};
+window.onEngineLine=function(line){
+ if(line==='readyok'){status.textContent='Stockfish siap • Threads 4 • Hash 256 MB • MultiPV 4';return}
+ if(line.startsWith('info ')&&line.includes(' depth ')){
+  let d=(line.match(/\bdepth (\d+)/)||[])[1], mp=(line.match(/\bmultipv (\d+)/)||[])[1]||'1', sc=line.match(/\bscore (cp|mate) (-?\d+)/), pv=(line.match(/\bpv (.+)$/)||[])[1]||'';
+  if(d){lines[mp]='PV '+mp+' • Depth '+d+' • '+(sc?(sc[1]==='cp'?(+sc[2]/100).toFixed(2)+' pawns':'Mate '+sc[2]):'')+'\n'+pv;evalBox.textContent='Depth '+d+' • '+(sc?(sc[1]==='cp'?(+sc[2]/100).toFixed(2):'Mate '+sc[2]):'Evaluasi —');out.textContent=Object.keys(lines).sort().map(k=>lines[k]).join('\n\n');}
+ } else if(line.startsWith('bestmove ')){status.textContent='Analisis selesai.';out.textContent+='\n\n'+line}
+};
+draw();
+})();
+</script></body></html>
