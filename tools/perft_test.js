@@ -39,7 +39,7 @@ function check(name, cond) { console.log((cond ? 'OK   ' : 'GAGAL') + ' ' + name
 
 let g = new C.Game();
 playSan(g, ['f3', 'e5', 'g4', 'Qh4#']);
-check('skakmat terdeteksi (fool\'s mate)', g.status() && g.status().result === '0-1' && g.status().reason === 'Skakmat');
+check('skakmat terdeteksi (fool\'s mate)', g.status() && g.status().result === '0-1' && g.status().reason === 'Checkmate');
 
 g = new C.Game();
 playSan(g, ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O', 'Be7']);
@@ -65,7 +65,7 @@ check('stalemate terdeteksi', g.status() && g.status().reason.indexOf('stalemate
 
 g = new C.Game();
 playSan(g, ['Nf3', 'Nf6', 'Ng1', 'Ng8', 'Nf3', 'Nf6', 'Ng1', 'Ng8']);
-check('pengulangan 3x terdeteksi', g.status() && g.status().reason.indexOf('pengulangan') >= 0);
+check('pengulangan 3x terdeteksi', g.status() && g.status().reason.indexOf('repetition') >= 0);
 
 g = new C.Game();
 playSan(g, ['e4', 'e5', 'Nf3']);

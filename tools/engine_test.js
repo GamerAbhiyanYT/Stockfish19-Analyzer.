@@ -152,11 +152,11 @@ check('bestmove alami: cancelled=false', T2.events.best.length === 1 && T2.event
 
 // 7) konsol: perintah berbahaya ditolak
 const T3 = make(); T3.ctl.boot(''); T3.pump();
-check('quit ditolak', /tidak diizinkan/.test(T3.ctl.userCommand('quit')));
-check('bench ditolak', /tidak didukung/.test(T3.ctl.userCommand('bench')));
-check('go perft ditolak', /tidak didukung/.test(T3.ctl.userCommand('go perft 3')));
+check('quit ditolak', /not allowed/.test(T3.ctl.userCommand('quit')));
+check('bench ditolak', /not supported/.test(T3.ctl.userCommand('bench')));
+check('go perft ditolak', /not supported/.test(T3.ctl.userCommand('go perft 3')));
 T3.ctl.search({ type: 'analyze', startFen: 'x', moves: [], go: 'infinite', options: {} }); T3.pump();
-check('setoption konsol saat mencari ditolak', /sedang mencari/.test(T3.ctl.userCommand('setoption name Hash value 64')));
+check('setoption konsol saat mencari ditolak', /is searching/.test(T3.ctl.userCommand('setoption name Hash value 64')));
 T3.ctl.userCommand('stop'); T3.pump();
 check('setelah stop konsol bisa setoption', T3.ctl.userCommand('setoption name Hash value 64') === null && T3.eng.vals['Hash'] === '64');
 

@@ -14,14 +14,14 @@ const check = (n, c) => { console.log((c ? 'OK   ' : 'GAGAL') + ' ' + n); if (!c
     sc: (document.querySelector('#lines .line .sc') || {}).textContent }));
   const a = await read();
   check('putih di bawah, giliran putih: skor positif dari sudut putih (' + a.big + ')', a.big.startsWith('+'));
-  check('status "(Anda)" (' + a.st + ')', /\(Anda\)/.test(a.st));
+  check('status "(Anda)" (' + a.st + ')', /\(you\)/.test(a.st));
   check('panah hijau untuk saran Anda (' + a.arrow + ')', a.arrow === '#3fb27f');
   await page.click('#bFlip');
   await page.waitForFunction(() => document.querySelector('#evalBig').textContent.startsWith('−'), null, { timeout: 4000 }).catch(() => {});
   const f = await read();
   check('papan dibalik (Anda hitam): skor putih unggul tampil negatif (' + f.big + ')', f.big.startsWith('−'));
   check('baris Live Analysis ikut sudut pandang Anda (' + f.sc + ')', /^−/.test(f.sc || ''));
-  check('status "(lawan)" saat giliran putih (' + f.st + ')', /\(lawan\)/.test(f.st));
+  check('status "(lawan)" saat giliran putih (' + f.st + ')', /\(opponent\)/.test(f.st));
   check('panah merah = perkiraan balasan lawan (' + f.arrow + ')', f.arrow === '#e0584f');
   if (errs.length) { console.log(errs.join('\n')); fail++; }
   check('tidak ada error JS', errs.length === 0);

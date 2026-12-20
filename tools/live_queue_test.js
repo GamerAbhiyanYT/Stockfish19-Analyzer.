@@ -15,8 +15,8 @@ const check = (n, c) => { console.log((c ? 'OK   ' : 'GAGAL') + ' ' + n); if (!c
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   await page.addInitScript({ path: path.join(__dirname, 'mock_android.js') });
   await page.goto('file://' + path.join(root, 'app/src/main/assets/www/index.html'));
-  await page.waitForFunction(() => document.querySelector('#engStatus').textContent.includes('siap') ||
-    document.querySelector('#engStatus').textContent.includes('Menganalisis'), null, { timeout: 5000 });
+  await page.waitForFunction(() => document.querySelector('#engStatus').textContent.includes('ready') ||
+    document.querySelector('#engStatus').textContent.includes('Analyzing'), null, { timeout: 5000 });
 
   const board = await page.locator('#board').boundingBox();
   const sq = (f, r) => ({ x: board.x + (f + .5) * board.width / 8, y: board.y + (7 - r + .5) * board.height / 8 });

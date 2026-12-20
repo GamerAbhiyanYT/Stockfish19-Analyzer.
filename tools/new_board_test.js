@@ -14,7 +14,7 @@ const path = require('path');
   await page.click('[data-tab=engine]'); await page.click('#bNew'); await page.waitForTimeout(400);
   const n2 = await page.locator('#movelist .mv').count();
   const st = await page.textContent('#status');
-  const ok = n1 >= 6 && n2 === 0 && st.includes('putih');
+  const ok = n1 >= 6 && n2 === 0 && /White to move/.test(st);
   console.log((ok ? 'OK   ' : 'GAGAL') + ` Papan Baru reset instan (${n1} -> ${n2} langkah, status: ${st})`); if (!ok) fail++;
   if (errs.length) { console.log(errs.join('\n')); fail++; }
   await b.close(); process.exit(fail ? 1 : 0);

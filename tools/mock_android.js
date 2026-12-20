@@ -1,6 +1,6 @@
 // Jembatan Android PALSU + mesin palsu untuk menguji UI di browser (Playwright).
 (function () {
-  var prefs = {}, eng = { pos: null, timer: null, searching: false, mpv: 1, depth: 0 };
+  var prefs = window.__prefs0 || {}, eng = { pos: null, timer: null, searching: false, mpv: 1, depth: 0 };
   var OPTS = [
     'option name Debug Log File type string default <empty>', 'option name NumaPolicy type string default auto',
     'option name Threads type spin default 1 min 1 max 1024', 'option name Hash type spin default 16 min 1 max 33554432',
