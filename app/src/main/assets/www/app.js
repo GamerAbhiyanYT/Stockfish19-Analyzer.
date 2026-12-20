@@ -1270,13 +1270,21 @@
     }
     $('#evalFill').style.height = (S.flip ? 100 - pct : pct) + '%';
     var bar = $('#evalbar'); bar.style.transform = S.flip ? 'rotate(180deg)' : '';
-    // Angka di bar: tampil di sisi yang unggul (putih = bawah, hitam = atas), seperti Chess.com.
-    // Nilai dalam pion (centipawn / 100); "M3" = skakmat dalam 3 langkah. Ikut berputar bila papan dibalik.
+    // Angka di bar: tampil di sisi yang unggul, dalam nilai pion (centipawn / 100), lengkap dengan tanda
+    // menang/kalah dari sudut pandang Anda: +1.5 = Anda unggul 1,5 pion, −1.5 = lawan unggul 1,5 pion.
+    // "M3" = skakmat dalam 3 langkah. Sisi bawah papan = Anda; ikut berputar bila papan dibalik.
     var evW = $('#evalW'), evB = $('#evalB');
     if (l1) {
-      var scr = l1.score, whiteAhead = scr.type === 'mate' ? scr.white > 0 : scr.white >= 0, evTxt;
-      if (scr.type === 'mate') evTxt = 'M' + Math.abs(scr.value);
-      else { var av = Math.abs(scr.white) / 100; evTxt = av >= 10 ? String(Math.round(av)) : av.toFixed(1); }
+      var scr = l1.score, whiteAhead = scr.type === 'mate' ? scr.white > 0 : scr.white >= 0, evTxt, evSgn = scr.white * povSign();
+      if (scr.type === 'mate') evTxt = 'M' + Math.min(99, Math.abs(scr.value));
+      else {
+        var av = Math.abs(scr.white) / 100;
+        evTxt = av >= 10 ? String(Math.min(99, Math.round(av))) : av.toFixed(1);
+        if (evTxt === '0.0') evSgn = 0;
+      }
+      evTxt = (evSgn > 0 ? '+' : evSgn < 0 ? '−' : '') + evTxt;
+      var evPx = evTxt.length <= 3 ? 10 : evTxt.length === 4 ? 9 : 8;      // selalu muat di bar (26 px)
+      evW.style.fontSize = evB.style.fontSize = evPx + 'px';
       evW.textContent = whiteAhead ? evTxt : ''; evB.textContent = whiteAhead ? '' : evTxt;
     } else { evW.textContent = ''; evB.textContent = ''; }
     evW.style.transform = evB.style.transform = S.flip ? 'rotate(180deg)' : '';
@@ -1621,6 +1629,12 @@
   // Papan Baru = setelan awal INSTAN. Catatan: WebView Android tanpa WebChromeClient membuat
   // window.confirm() selalu mengembalikan false tanpa menampilkan dialog, sehingga tombol ini dulu
   // tidak berbuat apa-apa bila sudah ada langkah. Karena itu tidak memakai confirm lagi.
+  // Tombol Jendela Float (dulu tombol biru melayang yang menutupi header). Sekarang ada di tab Pengaturan.
+  if (FLOAT) $('#bFloat').hidden = true;
+  $('#bFloat').onclick = function () {
+    if (A && A.openFloat) A.openFloat();
+    else toast('Jendela float hanya tersedia di aplikasi Android');
+  };
   $('#bNew').onclick = function () {
     if (newGame()) toast('Papan baru: kembali ke posisi awal');
   };

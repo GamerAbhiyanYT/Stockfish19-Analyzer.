@@ -24,7 +24,7 @@
 
   <main id="stage">
     <section id="boardArea">
-      <div id="evalbar" title="Bar evaluasi (sisi bawah = Anda). Angka di sisi yang unggul = keunggulan dalam nilai pion (1.0 ≈ unggul 1 pion; M3 = skakmat dalam 3 langkah)."><div id="evalFill"></div><span id="evalB" class="evnum"></span><span id="evalW" class="evnum"></span></div>
+      <div id="evalbar" style="width:26px;flex:0 0 26px;position:relative;overflow:hidden" title="Bar evaluasi (sisi bawah = Anda). Angka = keunggulan dalam nilai pion: +1.5 = Anda unggul 1,5 pion, −1.5 = lawan unggul 1,5 pion, M3 = skakmat dalam 3 langkah."><div id="evalFill"></div><span id="evalB" class="evnum" style="position:absolute;left:0;right:0;top:3px;text-align:center;font:800 10px/1 system-ui,sans-serif;white-space:nowrap;overflow:hidden;color:#f1f1f1"></span><span id="evalW" class="evnum" style="position:absolute;left:0;right:0;bottom:3px;text-align:center;font:800 10px/1 system-ui,sans-serif;white-space:nowrap;overflow:hidden;color:#1b1b1b"></span></div>
       <div id="boardWrap">
         <div id="board" role="grid" aria-label="Papan catur"></div>
         <svg id="arrows" viewBox="0 0 8 8" preserveAspectRatio="none" aria-hidden="true"></svg>
@@ -49,7 +49,7 @@
     <div id="tabs" role="tablist">
       <button data-tab="analysis" class="on">Analisis</button>
       <button data-tab="moves">Langkah</button>
-      <button data-tab="engine">Mesin</button>
+      <button data-tab="engine">Pengaturan</button>
       <button data-tab="console">Konsol</button>
     </div>
 
@@ -80,7 +80,6 @@
       <div id="movelist"></div>
       <div class="btnrow">
         <button id="bTakeback">Batalkan langkah terakhir</button>
-        <button id="bNew">Papan baru</button>
       </div>
       <div class="import-tools">
         <label for="positionType">Jenis data</label>
@@ -98,6 +97,11 @@
     </div>
 
     <div class="tabbody" id="tab-engine">
+      <div id="quickTools" class="sect">
+        <h3>Aksi cepat</h3>
+        <button id="bFloat" class="qt-btn qt-float"><span class="qt-ic">⧉</span><span class="qt-tx"><b>Buka Jendela Float</b><small>Analisis mengambang di atas aplikasi lain</small></span></button>
+        <button id="bNew" class="qt-btn qt-reset"><span class="qt-ic">↺</span><span class="qt-tx"><b>Papan Baru</b><small>Reset instan ke posisi awal</small></span></button>
+      </div>
       <div id="engineSettings"></div>
     </div>
 
