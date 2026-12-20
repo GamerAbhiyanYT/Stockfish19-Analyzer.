@@ -305,3 +305,24 @@ details.sect summary { cursor: pointer; font-weight: 600; padding-bottom: 10px; 
 .capture-shatter{filter:none!important}
 .sq.move-arrival::after{display:none}
 .move-fx{display:none}
+
+/* ===== Jendela float (?float=1): antarmuka yang sama, lebih ringkas =====
+   Header/judul digambar native oleh FloatingAnalysisService, jadi header web disembunyikan. Papan
+   mengikuti lebar & tinggi jendela, panel bawah (Analisis/Langkah/Mesin/Konsol) bergulir. */
+html.float { --bs: max(150px, min(calc(100vw - 44px), calc(100vh - 252px))); font-size: 14px; }
+html.float body { font-size: 14px; }
+html.float #top { padding: 5px 10px 3px; }
+html.float #top .logo, html.float #top .title { display: none; }
+html.float #top .sub { font-size: 12px; max-width: 62vw; }
+html.float .chip { font-size: 11.5px; padding: 3px 9px; }
+html.float #stage { padding: 0 8px 4px; }
+html.float #evalbar { width: 10px; }
+html.float #status { padding: 2px 10px; font-size: 12.5px; }
+html.float #controls { padding: 0 6px; gap: 4px; }
+html.float #controls button { min-height: 34px; padding: 4px 0; }
+html.float #panel { margin-top: 2px; border-radius: 12px 12px 0 0; }
+html.float #tabs { padding: 4px 6px 0; }
+html.float #tabs button { padding: 7px 2px; font-size: 13px; }
+html.float .tabbody { padding: 8px 10px 56px; }
+html.float #toast { bottom: 40px; max-width: 92vw; }
+html.float .board-feedback { min-width: 20px; min-height: 20px; }

@@ -10,6 +10,9 @@
 
   var C = window.Chess, U = window.UciEngine;
   var A = window.Android || null;      // jembatan Java (null saat dibuka di browser biasa)
+  // Mode jendela float: UI yang sama, tata letak lebih ringkas (class "float" di <html>, lihat style.css).
+  var FLOAT = /[?&]float=1/.test(window.location.search) || !!(A && typeof A.isFloat === 'function' && A.isFloat());
+  if (FLOAT) document.documentElement.classList.add('float');
 
   /* ---------------------------------------------------------------- util */
   function $(s, r) { return (r || document).querySelector(s); }
@@ -1931,7 +1934,7 @@
     renderLines();
   };
   window.onAppPause = function () { paused = true; if (eng && engineReady) eng.stop(); keepAwake(); };
-  window.onAppResume = function () { paused = false; scheduleEngine(); };
+  window.onAppResume = function () { paused = false; if (eng && engineReady) applyEngineOptions(); scheduleEngine(); };
 
   // Pintu uji (hanya aktif bila halaman menyetel window.__AXTEST = {} sebelum memuat skrip).
   if (window.__AXTEST) window.__AXTEST = { gradeMove: gradeMove, wpOf: wpOf, isSacrifice: isSacrifice, game: function () { return game; },
