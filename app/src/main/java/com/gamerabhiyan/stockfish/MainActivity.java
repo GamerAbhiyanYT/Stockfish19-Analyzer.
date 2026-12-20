@@ -10,10 +10,6 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.provider.Settings;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.view.Gravity;
 import android.view.View;
 import android.content.SharedPreferences;
 import android.net.Uri;
@@ -26,7 +22,6 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -63,21 +58,6 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         web.setBackgroundColor(BG);
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        TextView floating = new TextView(this);
-        floating.setText("FLOAT");
-        floating.setTextColor(Color.WHITE);
-        floating.setTextSize(12);
-        floating.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        floating.setGravity(Gravity.CENTER);
-        GradientDrawable pill = new GradientDrawable();
-        pill.setColor(0xFF2563EB);
-        pill.setCornerRadius(dp(24));
-        floating.setBackground(pill);
-        floating.setElevation(dp(8));
-        FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(dp(76), dp(42), Gravity.TOP | Gravity.END);
-        fp.setMargins(0, dp(12), dp(12), 0);
-        root.addView(floating, fp);
-        floating.setOnClickListener(v -> openFloatingAnalysis());
         setContentView(root);
 
         // targetSdk 35 = edge-to-edge: beri ruang untuk status bar, navigasi, dan keyboard.
@@ -297,6 +277,12 @@ public class MainActivity extends Activity {
                 return "";
             CharSequence t = cm.getPrimaryClip().getItemAt(0).coerceToText(MainActivity.this);
             return t == null ? "" : t.toString();
+        }
+
+        // Dipanggil tombol "Buka Jendela Float" di tab Pengaturan.
+        @JavascriptInterface
+        public void openFloat() {
+            main.post(MainActivity.this::openFloatingAnalysis);
         }
 
         @JavascriptInterface
