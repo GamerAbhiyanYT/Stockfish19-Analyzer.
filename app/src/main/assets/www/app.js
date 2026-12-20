@@ -235,7 +235,7 @@
     multipv: 4, threads: Math.min(4, Math.max(1, cores)), hash: 256, soundEnabled: true, soundVolume: 62, animate: true, animSpeed: 'normal',
     limitMode: 'depth', limitDepth: 18, limitTime: 3600, reviewDepth: 18,
     play: { on: false, color: 'w', limitStrength: true, elo: 1500, skill: 10, mode: 'time', time: 1000, depth: 10 },
-    opts: {}, flip: false, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', moveClassification: true, liveAnalysis: true, hideBrilliant: false, hideGreat: false, hideBook: false
+    opts: {}, flip: false, userPov: true, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', moveClassification: true, liveAnalysis: true, hideBrilliant: false, hideGreat: false, hideBook: false
   };
   var S = (function () {
     var saved = store.get('settings', {}) || {}, s = JSON.parse(JSON.stringify(DEF)), k;
@@ -526,7 +526,7 @@
 
   /* -------------------------------------------------------------- panah */
   var SVGNS = 'http://www.w3.org/2000/svg';
-  var ARROW_COLORS = ['#3fb27f', '#4a90d9', '#e0a030'];
+  var ARROW_COLORS = ['#3fb27f', '#4a90d9', '#e0a030'], ARROW_THREAT = '#e0584f';
 
   function center(sq) {
     var f = sq & 7, r = sq >> 3;
@@ -558,6 +558,7 @@
     while (arrowsEl.firstChild) arrowsEl.removeChild(arrowsEl.firstChild);
     if (!S.arrows || game.status()) return;
     var u = null, color = ARROW_COLORS[0];
+    if (povOn() && game.pos.turn !== userTurnValue()) color = ARROW_THREAT;   // giliran lawan: perkiraan balasan lawan (merah)
     if (S.arrowMode === 'alternative') {
       // Top Alternatif: langkah terbaik di posisi SEBELUM langkah yang sedang ditampilkan.
       var g = game.index > 0 ? gradeFor(game.index - 1) : null;
@@ -588,6 +589,7 @@
     else if (eng && eng.cur && eng.cur.type === 'play' && eng.state === 'searching') el.textContent = 'Mesin berpikir…';
     else {
       var t = game.pos.turn ? 'Giliran hitam' : 'Giliran putih';
+      if (povOn()) t += game.pos.turn === userTurnValue() ? ' (Anda)' : ' (lawan)';
       if (game.pos.inCheck()) { t += ' — skak!'; el.className = 'check'; }
       el.textContent = t;
     }
@@ -1184,6 +1186,17 @@
     var v = sc.white / 100;
     return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2);
   }
+  /* Sudut pandang pengguna: sisi yang ada di BAWAH papan adalah "Anda" (papan dibalik = Anda hitam).
+   * Skor ditampilkan dari sudut pandang Anda (positif = Anda unggul), panah hijau = saran untuk Anda,
+   * panah merah = perkiraan balasan lawan. Bisa dimatikan di Pengaturan > Tampilan. */
+  function povOn() { return S.userPov !== false; }
+  function userTurnValue() { return S.flip ? 1 : 0; }           // nilai pos.turn milik Anda (0 putih, 1 hitam)
+  function povSign() { return povOn() && S.flip ? -1 : 1; }
+  function fmtScoreU(sc) {
+    if (sc.type === 'mate') return (sc.white * povSign() > 0 ? '+' : '−') + '#' + Math.abs(sc.value);
+    var v = sc.white * povSign() / 100;
+    return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2);
+  }
   function fmtCount(n) {
     if (n >= 1e9) return (n / 1e9).toFixed(2) + 'G';
     if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
@@ -1257,7 +1270,17 @@
     }
     $('#evalFill').style.height = (S.flip ? 100 - pct : pct) + '%';
     var bar = $('#evalbar'); bar.style.transform = S.flip ? 'rotate(180deg)' : '';
-    $('#evalBig').textContent = l1 ? fmtScore(l1.score) : '—';
+    // Angka di bar: tampil di sisi yang unggul (putih = bawah, hitam = atas), seperti Chess.com.
+    // Nilai dalam pion (centipawn / 100); "M3" = skakmat dalam 3 langkah. Ikut berputar bila papan dibalik.
+    var evW = $('#evalW'), evB = $('#evalB');
+    if (l1) {
+      var scr = l1.score, whiteAhead = scr.type === 'mate' ? scr.white > 0 : scr.white >= 0, evTxt;
+      if (scr.type === 'mate') evTxt = 'M' + Math.abs(scr.value);
+      else { var av = Math.abs(scr.white) / 100; evTxt = av >= 10 ? String(Math.round(av)) : av.toFixed(1); }
+      evW.textContent = whiteAhead ? evTxt : ''; evB.textContent = whiteAhead ? '' : evTxt;
+    } else { evW.textContent = ''; evB.textContent = ''; }
+    evW.style.transform = evB.style.transform = S.flip ? 'rotate(180deg)' : '';
+    $('#evalBig').textContent = l1 ? fmtScoreU(l1.score) : '—';
     var wb = $('#wdlBox');
     if (l1 && l1.wdl) {
       wb.hidden = false;
@@ -1280,7 +1303,7 @@
         if (analyzing && engineReady && !game.status()) { row.appendChild(h('div', 'sc', '…')); row.appendChild(h('div', 'pv muted', 'menghitung…')); box.appendChild(row); }
         continue;
       }
-      var sc = h('div', 'sc ' + (ln.score.type === 'mate' ? 'mate' : ln.score.white >= 0 ? 'pos' : 'neg'), fmtScore(ln.score));
+      var sc = h('div', 'sc ' + (ln.score.type === 'mate' ? 'mate' : ln.score.white * povSign() >= 0 ? 'pos' : 'neg'), fmtScoreU(ln.score));
       var pv = h('div', 'pv');
       ln.san.forEach(function (m, k) {
         if (m.white) pv.appendChild(h('span', 'n', m.num + '. '));
@@ -1501,7 +1524,7 @@
   $('#bPlay').onclick = toggleAutoplay;
   $('#bNext').onclick = function () { stopAutoplay(); game.goto(game.index + 1); afterChange(); };
   $('#bEnd').onclick = function () { stopAutoplay(); game.goto(game.moves.length); afterChange(); };
-  $('#bFlip').onclick = function () { S.flip = !S.flip; saveSettings(); layoutBoard(); renderBoard(); renderLines(); renderArrows(); };
+  $('#bFlip').onclick = function () { S.flip = !S.flip; saveSettings(); layoutBoard(); renderBoard(); renderStatus(); renderLines(); renderArrows(); };
   $('#bSound').onclick = function () { S.soundEnabled = S.soundEnabled === false; saveSettings(); this.textContent = S.soundEnabled ? '🔊' : '🔇'; this.title = S.soundEnabled ? 'Matikan suara' : 'Aktifkan suara'; if(S.soundEnabled)playSound('move-self'); };
   $('#bSound').textContent = S.soundEnabled === false ? '🔇' : '🔊';
 
@@ -1784,6 +1807,7 @@
     sV.appendChild(field('Animasi gerak bidak', 'Aktifkan atau matikan animasi perpindahan, tangkapan, rokade, dan promosi.', mkSwitch(S.animate !== false, function(v){S.animate=v;saveSettings();} )));
     sV.appendChild(field('Kecepatan animasi', 'Cepat, normal, atau lambat.', mkSelect([['fast','Cepat'],['normal','Normal'],['slow','Lambat']], S.animSpeed || 'normal', function(v){S.animSpeed=v;saveSettings();} )));
     sV.appendChild(field('Panah langkah', null, mkSwitch(S.arrows, function (v) { S.arrows = v; saveSettings(); renderArrows(); })));
+    sV.appendChild(field('Sudut pandang saya', 'Sisi bawah papan = Anda. Skor positif = Anda unggul, panah hijau = saran untuk Anda, panah merah = perkiraan balasan lawan. Putar papan agar bermain sebagai hitam.', mkSwitch(povOn(), function (v) { S.userPov = v; saveSettings(); renderStatus(); renderLines(); renderArrows(); })));
     sV.appendChild(field('Mode panah', 'Top Lanjutan = langkah terbaik selanjutnya · Top Alternatif = langkah terbaik di posisi sebelumnya', mkSelect([['continuation','Top Lanjutan'],['alternative','Top Alternatif']], S.arrowMode, function(v){S.arrowMode=v;settingChanged(true);})));
     sV.appendChild(field('Sembunyikan Brilliant', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideBrilliant, function(v){S.hideBrilliant=v;saveSettings();renderBoard();renderReview();})));
     sV.appendChild(field('Sembunyikan Great', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideGreat, function(v){S.hideGreat=v;saveSettings();renderBoard();renderReview();})));
