@@ -159,7 +159,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req == REQ_OVERLAY) {\n            if (Settings.canDrawOverlays(this)) openFloatingAnalysis();\n            else Toast.makeText(this, "Izin jendela mengambang belum diberikan.", Toast.LENGTH_SHORT).show();\n            return;\n        }\n        if (req != REQ_IMPORT) return;
+        if (req == REQ_OVERLAY) {
+            if (Settings.canDrawOverlays(this)) openFloatingAnalysis();
+            else Toast.makeText(this, "Izin jendela mengambang belum diberikan.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (req != REQ_IMPORT) return;
         if (res != RESULT_OK || data == null || data.getData() == null) {
             callJsFn("onNetImported", "{\"ok\":false,\"error\":\"Impor dibatalkan\"}");
             return;
