@@ -32,10 +32,12 @@ function draw(){
  if(n%8===0){let c=document.createElement('span');c.className='coords';c.textContent=flipped?String(r+1):String(r+1);el.appendChild(c)}
  el.dataset.sq=String(sq);
  el.addEventListener('pointerdown',()=>{dragFrom=sq});
- el.addEventListener('pointerup',e=>{if(dragFrom>=0){let target=document.elementFromPoint(e.clientX,e.clientY);let cell=target&&target.closest?target.closest('.sq'):null;let dest=cell?+cell.dataset.sq:sq;if(dest!==dragFrom){suppressClick=true;moveBySquares(dragFrom,dest)}dragFrom=-1}});\n el.addEventListener('click',()=>{if(suppressClick){suppressClick=false;return}tap(sq)});board.appendChild(el);
+ el.addEventListener('pointerup',e=>{if(dragFrom>=0){let target=document.elementFromPoint(e.clientX,e.clientY);let cell=target&&target.closest?target.closest('.sq'):null;let dest=cell?+cell.dataset.sq:sq;if(dest!==dragFrom){suppressClick=true;moveBySquares(dragFrom,dest)}dragFrom=-1}});
+ el.addEventListener('click',()=>{if(suppressClick){suppressClick=false;return}tap(sq)});board.appendChild(el);
  }
 }
-function moveBySquares(from,to){let m=pos.legalMoves().find(x=>x.from===from&&x.to===to);if(m){selected=from;if(m.promo){pending=m;document.getElementById('promo').style.display='flex';return}play(m)}else tap(to)}\nfunction tap(sq){
+function moveBySquares(from,to){let m=pos.legalMoves().find(x=>x.from===from&&x.to===to);if(m){selected=from;if(m.promo){pending=m;document.getElementById('promo').style.display='flex';return}play(m)}else tap(to)}
+function tap(sq){
  if(selected>=0){let m=legal.find(x=>x.from===selected&&x.to===sq);if(m){if(m.promo){pending=m;document.getElementById('promo').style.display='flex';return}play(m);return}}
  if(pos.board[sq]&&Chess.colorOf(pos.board[sq])===pos.turn){selected=sq;legal=pos.legalMoves();draw()}else{selected=-1;draw()}
 }
