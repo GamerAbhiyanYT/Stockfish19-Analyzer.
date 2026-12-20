@@ -107,3 +107,12 @@ Penyebab patah-patah pada versi sebelumnya: overlay `position:fixed` dengan klon
 - **Efek skak/skakmat** tidak lagi menganimasikan `filter` (CSS tambahan di akhir `style.css`).
 - **Suara**: WebAudio (tanpa jeda), penguat sampai 4x (slider 100% = +12 dB) dengan limiter agar tidak pecah; 12 file mp3 dikompres dan dinormalkan lebih keras; disematkan di `sounds.js` (`node tools/build_sounds.js` untuk membuat ulang). Cadangan: elemen audio.
 - Tes baru: `tools/smooth_test.js`.
+## Jendela float memakai UI aplikasi yang asli (20 Des)
+
+- Sebelumnya `floating.html` adalah halaman terpisah (papan huruf unicode, teks UCI mentah, depth 18 tetap). Sekarang `FloatingAnalysisService` memuat `index.html?float=1`: papan bergambar, bar evaluasi, panah, label klasifikasi, Live Analysis, daftar langkah, Review, tab Mesin/Konsol - sama persis dengan aplikasi. `floating.html` dihapus (boleh dihapus dari repo).
+- Service menyediakan jembatan `Android` yang setara dengan `MainActivity` (init, send, pref, nets, copy/paste/share) + `isFloat()`. Permainan jendela float disimpan terpisah (`ui_float`); nilai awal pengaturan (tampilan, suara, mesin) diwarisi dari aplikasi utama.
+- Header native bergaya aplikasi (logo hijau, judul, label FLOAT, minimize, tutup); bisa diseret (bug arah seret karena `Gravity.END` diperbaiki), bisa diubah ukuran lewat pegangan pojok kanan bawah, posisi/ukuran diingat.
+- `FLAG_HARDWARE_ACCELERATED` ditambahkan: tanpa ini WebView di jendela overlay dirender software (animasi patah-patah).
+- Tombol FLOAT memindahkan aplikasi utama ke latar (`moveTaskToBack`) supaya mesin diserahkan bersih; `onAppResume` menerapkan ulang opsi mesin.
+- `style.css`: blok `html.float` (papan menyesuaikan ukuran jendela). Tes baru: `tools/float_test.js`.
+- `tools/mock_android.js` (versi tanpa perbaikan skakmat) diganti; `openings.js` dibuat ulang dengan `tools/build_openings.js` (versi repo sebelumnya basi, tanpa `OPENING_BOOK_MOVES`); `live_queue_test`/`verify_test` disesuaikan dengan default baru (depth 18, DEEP_OK 12).
