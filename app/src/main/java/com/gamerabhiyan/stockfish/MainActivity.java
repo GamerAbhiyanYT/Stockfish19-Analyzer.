@@ -113,9 +113,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
-        // Mesin tetap hidup selama proses hidup; cukup hentikan pencarian dan lepas pendengar.
-        EngineBridge.setListener(null);
-        if (EngineBridge.isStarted()) EngineBridge.send("stop");
+        // Jangan memutus listener/mesin yang sedang dipakai service floating.
+        if (!FloatingAnalysisService.isActive()) {
+            EngineBridge.setListener(null);
+            if (EngineBridge.isStarted()) EngineBridge.send("stop");
+        }
         if (web != null) {
             ((ViewGroup) web.getParent()).removeView(web);
             web.destroy();
@@ -289,6 +291,18 @@ public class MainActivity extends Activity {
                 startActivity(Intent.createChooser(i, "Bagikan PGN"));
             });
         }
+    }
+
+    private void openFloatingAnalysis() {
+        if (!Settings.canDrawOverlays(this)) {
+            Intent permission = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName()));
+            startActivityForResult(permission, REQ_OVERLAY);
+            return;
+        }
+        Intent service = new Intent(this, FloatingAnalysisService.class);
+        if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(service);
+        else startService(service);
     }
 
     private void bootEngine() {
