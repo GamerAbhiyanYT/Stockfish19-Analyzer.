@@ -9,6 +9,12 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.provider.Settings;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
+import android.view.View;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
@@ -20,6 +26,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -31,6 +38,7 @@ import java.util.List;
 
 public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 41;
+    private static final int REQ_OVERLAY = 42;
     private static final int BG = 0xFF0F1419;
 
     private WebView web;
@@ -55,6 +63,21 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         web.setBackgroundColor(BG);
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView floating = new TextView(this);
+        floating.setText("FLOAT");
+        floating.setTextColor(Color.WHITE);
+        floating.setTextSize(12);
+        floating.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        floating.setGravity(Gravity.CENTER);
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(0xFF2563EB);
+        pill.setCornerRadius(dp(24));
+        floating.setBackground(pill);
+        floating.setElevation(dp(8));
+        FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(dp(76), dp(42), Gravity.TOP | Gravity.END);
+        fp.setMargins(0, dp(12), dp(12), 0);
+        root.addView(floating, fp);
+        floating.setOnClickListener(v -> openFloatingAnalysis());
         setContentView(root);
 
         // targetSdk 35 = edge-to-edge: beri ruang untuk status bar, navigasi, dan keyboard.
@@ -84,15 +107,24 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // Setelah overlay ditutup, kembalikan aliran output ke WebView utama.
+        if (!FloatingAnalysisService.isActive() && EngineBridge.isStarted()) {
+            EngineBridge.setListener(new EngineBridge.Listener() {
+                @Override public void onLine(String line) { pumpEngineOutput(line); }
+                @Override public void onClosed() { callJs("onEngineClosed()"); }
+            });
+        }
         callJs("onAppResume()");
     }
 
     @Override
     protected void onDestroy() {
         destroyed = true;
-        // Mesin tetap hidup selama proses hidup; cukup hentikan pencarian dan lepas pendengar.
-        EngineBridge.setListener(null);
-        if (EngineBridge.isStarted()) EngineBridge.send("stop");
+        // Jangan memutus listener/mesin yang sedang dipakai service floating.
+        if (!FloatingAnalysisService.isActive()) {
+            EngineBridge.setListener(null);
+            if (EngineBridge.isStarted()) EngineBridge.send("stop");
+        }
         if (web != null) {
             ((ViewGroup) web.getParent()).removeView(web);
             web.destroy();
@@ -134,6 +166,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_OVERLAY) {
+            if (Settings.canDrawOverlays(this)) openFloatingAnalysis();
+            else Toast.makeText(this, "Izin jendela mengambang belum diberikan.", Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (req != REQ_IMPORT) return;
         if (res != RESULT_OK || data == null || data.getData() == null) {
             callJsFn("onNetImported", "{\"ok\":false,\"error\":\"Impor dibatalkan\"}");
@@ -155,6 +192,11 @@ public class MainActivity extends Activity {
             }
             callJsFn("onNetImported", r.toString());
         }, "net-import").start();
+    }
+
+    // Konversi dp agar ukuran tombol FLOAT konsisten di berbagai kepadatan layar.
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
 
     private void toast(String m) {
@@ -266,6 +308,18 @@ public class MainActivity extends Activity {
                 startActivity(Intent.createChooser(i, "Bagikan PGN"));
             });
         }
+    }
+
+    private void openFloatingAnalysis() {
+        if (!Settings.canDrawOverlays(this)) {
+            Intent permission = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName()));
+            startActivityForResult(permission, REQ_OVERLAY);
+            return;
+        }
+        Intent service = new Intent(this, FloatingAnalysisService.class);
+        if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(service);
+        else startService(service);
     }
 
     private void bootEngine() {

@@ -633,7 +633,7 @@
    * - Evaluasi "sebelum" suatu langkah = evaluasi "sesudah" langkah sebelumnya (posisi yang sama),
    *   sehingga tidak ada dua pencarian berbeda yang saling bertabrakan noise-nya. */
   // Higher verification depths reduce shallow-search mislabels; no silent depth reduction.
-  var CLS = { DEPTH: 20, MIN: 16, LIVE_READY: 16, DEEP: 24, DEEP_OK: 22, TIME_NEW: 5000, TIME_OLD: 4000, TIME_DEEP: 12000, SLICE: 1500 };
+  var CLS = { DEPTH: 12, MIN: 10, LIVE_READY: 10, DEEP: 14, DEEP_OK: 12, TIME_NEW: 5000, TIME_OLD: 4000, TIME_DEEP: 12000, SLICE: 1000 };
   var evalCache = Object.create(null), clsAttempts = Object.create(null), termChecked = Object.create(null);
   var lastClsEnd = 0, clsTimer = 0;
   // Persist only completed Stockfish results; cap storage to keep Android preferences bounded.
@@ -821,7 +821,7 @@
     // Brilliant: langkah terbaik/hampir terbaik dengan pengorbanan nyata yang bertahan di PV,
     // posisi sesudahnya tidak buruk, sebelumnya belum menang telak, dan bukan satu-satunya
     // langkah yang "kebetulan" sama baiknya dengan alternatif.
-    if (near && wB < 85 && wA >= 50 && !recap && (wS === null || wA - wS >= 4) &&
+    if (near && wB < 85 && wA >= 50 && !recap && (wS === null || Math.abs(wA - wS) < 0.01 || wA - wS >= 4) &&
         (leavesPiece(before, uci) || (isBest && bestPv && bestPv[0] === uci && !alreadyHanging(before) && isSacrifice(before, bestPv)))) {
       if (solid) return ['Brilliant', '!!', 'brilliant'];
       pend = true;
@@ -1771,7 +1771,7 @@
     root.appendChild(sN);
 
     var sV = section('Tampilan');
-    sV.appendChild(field('Move Classification', 'Otomatis menilai setiap langkah · depth 16 (maks 3 dtk/posisi), Brilliant/Great/Blunder diverifikasi depth 20, MultiPV 2', mkSwitch(S.moveClassification !== false, function (v) {
+    sV.appendChild(field('Move Classification', 'Otomatis menilai setiap langkah · minimum depth 10 (analisis normal depth 12), Brilliant/Great/Blunder diverifikasi depth 14, MultiPV 2', mkSwitch(S.moveClassification !== false, function (v) {
       S.moveClassification = v; saveSettings();
       if (v) regradeAll();
       scheduleEngine();
