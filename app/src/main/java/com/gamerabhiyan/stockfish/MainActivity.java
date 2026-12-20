@@ -194,7 +194,12 @@ public class MainActivity extends Activity {
         }, "net-import").start();
     }
 
-    // Konversi dp agar ukuran tombol FLOAT konsisten di berbagai kepadatan layar.\n    private int dp(int value) {\n        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);\n    }\n\n    private void toast(String m) {
+    // Konversi dp agar ukuran tombol FLOAT konsisten di berbagai kepadatan layar.
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private void toast(String m) {
         main.post(() -> Toast.makeText(this, m, Toast.LENGTH_SHORT).show());
     }
 
