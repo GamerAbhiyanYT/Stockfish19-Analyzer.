@@ -12,6 +12,7 @@
  */
 (function (root) {
   'use strict';
+  function tr(s, p) { var f = root && root.tr; if (f) return f(s, p); return p ? s.replace(/\{(\w+)\}/g, function (m, k) { return p[k]; }) : s; }
 
   var OPT_KEYS = ['name', 'type', 'default', 'min', 'max', 'var'];
 
@@ -252,22 +253,22 @@
     cmd = cmd.trim();
     if (!cmd) return null;
     var w = cmd.split(/\s+/);
-    if (w[0] === 'quit') return 'Perintah "quit" tidak diizinkan: Stockfish tidak bisa dijalankan ulang di dalam aplikasi ini. Tutup aplikasi saja.';
-    if (!CONSOLE_OK[w[0]]) return 'Perintah "' + w[0] + '" tidak didukung di konsol (boleh: ' + Object.keys(CONSOLE_OK).join(', ') + ').';
+    if (w[0] === 'quit') return tr('Command "quit" is not allowed: Stockfish cannot be restarted inside this app. Just close the app.');
+    if (!CONSOLE_OK[w[0]]) return tr('Command "{c}" is not supported in the console (allowed: {l}).', { c: w[0], l: Object.keys(CONSOLE_OK).join(', ') });
     if (w[0] === 'stop') { this.stop(); return null; }
     if (w[0] === 'go') {
-      if (w.indexOf('perft') >= 0) return '"go perft" tidak didukung di konsol.';
-      if (this.state !== 'idle') return 'Mesin sedang sibuk. Ketik "stop" dulu.';
+      if (w.indexOf('perft') >= 0) return tr('"go perft" is not supported in the console.');
+      if (this.state !== 'idle') return tr('The engine is busy. Type "stop" first.');
       this.search({ type: 'console', raw: cmd });
       return null;
     }
     if (this.state !== 'idle') {
       if (w[0] === 'isready' || w[0] === 'd' || w[0] === 'eval' || w[0] === 'uci' || w[0] === 'compiler') {
         // aman dikirim kapan saja kecuali saat boot
-        if (this.state === 'booting') return 'Mesin sedang dimuat.';
+        if (this.state === 'booting') return tr('The engine is loading.');
         this._send(cmd); return null;
       }
-      return 'Mesin sedang mencari. Ketik "stop" dulu, lalu ulangi.';
+      return tr('The engine is searching. Type "stop" first, then try again.');
     }
     if (w[0] === 'setoption') {
       var m = /^setoption\s+name\s+(.+?)(?:\s+value\s+(.*))?$/.exec(cmd);
@@ -280,7 +281,7 @@
 
   Controller.prototype.engineClosed = function () {
     this._setState('dead');
-    if (this.h.onFatal) this.h.onFatal('Mesin berhenti.');
+    if (this.h.onFatal) this.h.onFatal(tr('Engine stopped.'));
   };
 
   var api = { Controller: Controller, parseInfo: parseInfo, parseOptionLine: parseOptionLine };

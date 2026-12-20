@@ -37,6 +37,8 @@
       try { var s = JSON.stringify(v); if (A) A.setPref(k, s); else window.localStorage.setItem(k, s); } catch (e) { /* abaikan */ }
     }
   };
+  // Bahasa antarmuka (default English). Disimpan di kunci tersendiri "lang" agar jendela float dan Java ikut membaca yang sama.
+  I18N.setLang(store.get('lang', 'en'));
 
   var toastTimer = null;
   var autoplayTimer = null, autoplay = false;
@@ -287,10 +289,10 @@
   function refreshChip() {
     if (!eng) return;
     var s = eng.state, cur = eng.cur;
-    if (s === 'dead') setChip('bad', 'Mesin berhenti');
-    else if (s === 'booting' || s === 'off') setChip('warn', 'Memuat mesin…');
-    else if (s === 'searching' || s === 'stopping') setChip('busy', cur && cur.type === 'play' ? 'Mesin berpikir…' : 'Menganalisis…');
-    else setChip('ok', 'Mesin siap');
+    if (s === 'dead') setChip('bad', tr('Engine stopped'));
+    else if (s === 'booting' || s === 'off') setChip('warn', tr('Loading engine…'));
+    else if (s === 'searching' || s === 'stopping') setChip('busy', cur && cur.type === 'play' ? tr('Engine thinking…') : tr('Analyzing…'));
+    else setChip('ok', tr('Engine ready'));
   }
 
   /* --------------------------------------------------------------- papan */
@@ -586,11 +588,11 @@
     var st = game.status(), el = $('#status');
     el.className = '';
     if (st) { el.textContent = st.reason + ' — ' + st.result; el.className = 'over'; }
-    else if (eng && eng.cur && eng.cur.type === 'play' && eng.state === 'searching') el.textContent = 'Mesin berpikir…';
+    else if (eng && eng.cur && eng.cur.type === 'play' && eng.state === 'searching') el.textContent = tr('Engine thinking…');
     else {
-      var t = game.pos.turn ? 'Giliran hitam' : 'Giliran putih';
-      if (povOn()) t += game.pos.turn === userTurnValue() ? ' (Anda)' : ' (lawan)';
-      if (game.pos.inCheck()) { t += ' — skak!'; el.className = 'check'; }
+      var t = game.pos.turn ? tr('Black to move') : tr('White to move');
+      if (povOn()) t += game.pos.turn === userTurnValue() ? tr(' (you)') : tr(' (opponent)');
+      if (game.pos.inCheck()) { t += tr(' — check!'); el.className = 'check'; }
       el.textContent = t;
     }
     $('#bStart').disabled = $('#bPrev').disabled = game.index === 0;
@@ -599,7 +601,7 @@
 
   function renderMoves() {
     var box = $('#movelist'); box.textContent = '';
-    if (!game.moves.length) { box.appendChild(h('div', 'empty', 'Belum ada langkah.')); }
+    if (!game.moves.length) { box.appendChild(h('div', 'empty', tr('No moves yet.'))); }
     var white = game.start.turn === 0, num = game.start.full, i = 0, n = game.moves.length;
     while (i < n) {
       box.appendChild(h('div', 'num', num + '.'));
@@ -662,7 +664,7 @@
     }
     store.set(CACHE_STORE_KEY, saved);
   }
-  var reviewPlayers = { white:'Putih', black:'Hitam' };
+  var reviewPlayers = { white:'White', black:'Black' };   // nama bawaan = kunci terjemahan; ditampilkan lewat tr()
   function reviewScore(sc, turn) {
     if (!sc) return null;
     // UCI score selalu dikonversi ke sudut pandang Putih agar posisi sebelum/sesudah
@@ -868,7 +870,7 @@
   function reviewRowFor(index) {
     regradePly(index, game.uciMoves(game.moves.length));
     var g = moveGrades[index];
-    if (!g) return { index: index, uci: review.moves[index], loss: null, lossWp: null, label: 'Tidak Dinilai', symbol: '—', cls: 'unknown', best: review.best[index] };
+    if (!g) return { index: index, uci: review.moves[index], loss: null, lossWp: null, label: tr('Unrated'), symbol: '—', cls: 'unknown', best: review.best[index] };
     return { index: index, uci: g.uci, loss: g.loss, lossWp: g.lossWp, label: g.label, symbol: g.symbol, cls: g.cls, best: g.best, pending: g.pending };
   }
   function rebuildReviewRows() {
@@ -1065,13 +1067,13 @@
     review.active = false; review.done = true; review.rows = [];
     for (var i = 0; i < review.moves.length; i++) review.rows.push(reviewRowFor(i));
     renderReview(); renderBoard(); renderMoves(); renderArrows();
-    toast('Analisis ' + review.rows.length + ' langkah selesai');
+    toast(tr('Analyzed {n} moves', { n: review.rows.length }));
     scheduleEngine();
   }
   function renderReviewReport(box) {
     var report = h('section', 'review-report');
-    report.appendChild(h('div', 'report-title', 'Ringkasan permainan'));
-    var chart = svgEl('svg', { viewBox:'0 0 600 132', preserveAspectRatio:'none', role:'img', 'aria-label':'Grafik evaluasi dari sudut pandang putih' });
+    report.appendChild(h('div', 'report-title', tr('Game summary')));
+    var chart = svgEl('svg', { viewBox:'0 0 600 132', preserveAspectRatio:'none', role:'img', 'aria-label':tr('Evaluation graph from White’s point of view') });
     chart.appendChild(svgEl('line', { x1:0, y1:66, x2:600, y2:66, class:'chart-mid' }));
     var vals = review.scores.filter(function(v){ return Number.isFinite(v); });
     if (vals.length > 1) {
@@ -1087,9 +1089,9 @@
         var x=i/Math.max(1,review.scores.length-1)*600, y=66-clamp(v,-1000,1000)/1000*58;
         chart.appendChild(svgEl('circle',{cx:x,cy:y,r:3.5,class:'chart-dot'}));
       });
-    } else report.appendChild(h('div','muted small','Grafik evaluasi belum memiliki data yang cukup.'));
+    } else report.appendChild(h('div','muted small',tr('Not enough data for the evaluation graph yet.')));
     report.appendChild(chart);
-    var stats = [{name:reviewPlayers.white,color:0},{name:reviewPlayers.black,color:1}];
+    var stats = [{name:tr(reviewPlayers.white),color:0},{name:tr(reviewPlayers.black),color:1}];
     stats.forEach(function(side){
       var rows=review.rows.filter(function(r){return game.positionAt(r.index).turn===side.color;});
       var acc=rows.filter(function(r){return Number.isFinite(r.lossWp);}).map(function(r){return 100*Math.exp(-0.065*r.lossWp);});
@@ -1097,17 +1099,17 @@
       var card=h('div','report-player');
       card.appendChild(h('div','report-player-name',side.name));
       card.appendChild(h('div','report-accuracy',avg===null?'—':avg.toFixed(1)));
-      card.appendChild(h('div','muted small','Akurasi estimasi'));
+      card.appendChild(h('div','muted small',tr('Estimated accuracy')));
       report.appendChild(card);
     });
     var grid=h('div','report-counts');
     var labels=[
-      ['Brilian','Brilliant'],['Bagus','Great'],['Rumit','Tricky'],['Terbaik','Best'],
-      ['Sangat Baik','Excellent'],['Baik','Good'],['Buku','Book'],['Tidak Akurat','Inaccuracy'],
-      ['Kesalahan','Mistake'],['Terlewat','Miss'],['Blunder','Blunder'],['Terpaksa','Forced']
+      [tr('Brilliant'),'Brilliant'],[tr('Great'),'Great'],[tr('Tricky'),'Tricky'],[tr('Best'),'Best'],
+      [tr('Excellent'),'Excellent'],[tr('Good'),'Good'],[tr('Book'),'Book'],[tr('Inaccuracy'),'Inaccuracy'],
+      [tr('Mistake'),'Mistake'],[tr('Miss'),'Miss'],['Blunder','Blunder'],[tr('Forced'),'Forced']
     ];
     var head=h('div','report-count-head');
-    head.appendChild(h('span','','Kategori')); head.appendChild(h('span','','Putih')); head.appendChild(h('span','','Hitam')); grid.appendChild(head);
+    head.appendChild(h('span','',tr('Category'))); head.appendChild(h('span','',tr('White'))); head.appendChild(h('span','',tr('Black'))); grid.appendChild(head);
     labels.forEach(function(pair){
       var line=h('div','report-count-row');
       line.appendChild(h('span','report-count-label',pair[0]));
@@ -1125,12 +1127,12 @@
     if (!box) return;
     box.textContent = '';
     if (review.active) {
-      box.appendChild(h('div', 'review-progress', 'Menganalisis posisi ' + Math.min(review.index + 1, review.moves.length + 1) + '/' + (review.moves.length + 1) + ' · depth ' + (review.depthNow || review.depth)));
+      box.appendChild(h('div', 'review-progress', tr('Analyzing position {i}/{n} · depth {d}', { i: Math.min(review.index + 1, review.moves.length + 1), n: review.moves.length + 1, d: review.depthNow || review.depth })));
       return;
     }
     if (!review.done) return;
     var pendingDeep = deepTargets().length;
-    if (pendingDeep) box.appendChild(h('div', 'review-progress', 'Memverifikasi langkah penting (depth ' + CLS.DEEP + ') · sisa ' + pendingDeep + ' posisi…'));
+    if (pendingDeep) box.appendChild(h('div', 'review-progress', tr('Verifying key moves (depth {d}) · {n} positions left…', { d: CLS.DEEP, n: pendingDeep })));
     var counts = {};
     review.rows.forEach(function (r) { counts[r.label] = (counts[r.label] || 0) + 1; });
     renderReviewReport(box);
@@ -1154,7 +1156,7 @@
     });
   }
   function startReview() {
-    if (!engineReady || !game.moves.length) { toast('Mainkan langkah atau impor PGN terlebih dahulu'); return; }
+    if (!engineReady || !game.moves.length) { toast(tr('Play some moves or import a PGN first')); return; }
     if (review.active) { review.active = false; eng.stop(); renderReview(); scheduleEngine(); return; }
     if (clsTimer) { clearTimeout(clsTimer); clsTimer = 0; }
     review = { active: true, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [],
@@ -1295,13 +1297,13 @@
       var tot = l1.wdl[0] + l1.wdl[1] + l1.wdl[2] || 1;
       var is = $('#wdlBar').children;
       is[0].style.width = l1.wdl[0] / tot * 100 + '%'; is[1].style.width = l1.wdl[1] / tot * 100 + '%'; is[2].style.width = l1.wdl[2] / tot * 100 + '%';
-      $('#wdlText').textContent = 'Putih ' + Math.round(l1.wdl[0] / 10) + '% · Remis ' + Math.round(l1.wdl[1] / 10) + '% · Hitam ' + Math.round(l1.wdl[2] / 10) + '%';
+      $('#wdlText').textContent = tr('White {w}% · Draw {d}% · Black {b}%', { w: Math.round(l1.wdl[0] / 10), d: Math.round(l1.wdl[1] / 10), b: Math.round(l1.wdl[2] / 10) });
     } else wb.hidden = true;
 
     // ringkasan
     var sum = $('#sumInfo');
     if (an.job && an.depth) {
-      sum.textContent = 'depth ' + an.depth + '/' + an.seldepth + ' · ' + fmtCount(an.nps) + ' n/s · ' + fmtCount(an.nodes) + ' node' + (an.done ? ' · selesai' : '');
+      sum.textContent = tr('depth {d}/{s} · {nps} n/s · {nodes} nodes{done}', { d: an.depth, s: an.seldepth, nps: fmtCount(an.nps), nodes: fmtCount(an.nodes), done: an.done ? tr(' · done') : '' });
     } else sum.textContent = '—';
 
     var n = S.multipv;
@@ -1331,16 +1333,16 @@
       box.appendChild(row);
     }
     var hint = $('#hint');
-    if (!engineReady) hint.textContent = eng && eng.state === 'dead' ? 'Mesin berhenti. Tutup dan buka ulang aplikasi.' : 'Menunggu mesin…';
-    else if (game.status()) hint.textContent = 'Permainan selesai — tidak ada yang dianalisis.';
-    else if (!analyzing) hint.textContent = 'Live Analysis nonaktif. Aktifkan untuk menganalisis posisi dan menilai setiap langkah yang Anda mainkan.';
+    if (!engineReady) hint.textContent = eng && eng.state === 'dead' ? tr('Engine stopped. Close and reopen the app.') : tr('Waiting for the engine…');
+    else if (game.status()) hint.textContent = tr('Game over — nothing to analyze.');
+    else if (!analyzing) hint.textContent = tr('Live Analysis is off. Turn it on to analyze the position and grade every move you play.');
     else hint.textContent = '';
     var btn = $('#bAnalyze');
     btn.disabled = !engineReady;
     $('#bReview').disabled = !engineReady || !game.moves.length;
-    $('#bReview').textContent = review.active ? '■ Hentikan analisis langkah' : (review.done ? '↻ Analisis ulang seluruh permainan' : '♟ Analisis seluruh permainan');
-    if (analyzing) { btn.textContent = '● Live Analysis: Aktif · Matikan'; btn.classList.add('stop'); }
-    else { btn.textContent = '▶ Aktifkan Live Analysis'; btn.classList.remove('stop'); }
+    $('#bReview').textContent = review.active ? tr('■ Stop move analysis') : (review.done ? tr('↻ Re-analyze the whole game') : tr('♟ Analyze the whole game'));
+    if (analyzing) { btn.textContent = tr('● Live Analysis: On · Turn off'); btn.classList.add('stop'); }
+    else { btn.textContent = tr('▶ Turn on Live Analysis'); btn.classList.remove('stop'); }
   }
 
   function goString(mode, depth, secs) {
@@ -1510,7 +1512,7 @@
   }
 
   /* ----------------------------------------------------------- navigasi */
-  function stopAutoplay(){if(autoplayTimer!==null){clearInterval(autoplayTimer);autoplayTimer=null;}autoplay=false;var b=$('#bPlay');if(b){b.textContent='▶';b.title='Putar otomatis';b.classList.remove('playing');}}
+  function stopAutoplay(){if(autoplayTimer!==null){clearInterval(autoplayTimer);autoplayTimer=null;}autoplay=false;var b=$('#bPlay');if(b){b.textContent='▶';b.title=tr('Autoplay');b.classList.remove('playing');}}
   function soundForHistoryMove() {
     if (game.index <= 0) return;
     var m = game.moves[game.index - 1];
@@ -1526,18 +1528,18 @@
     else playSound('move-self');
   }
   function stepAutoplay(){if(game.index>=game.moves.length){stopAutoplay();return;}game.goto(game.index+1);soundForHistoryMove();afterChange();if(game.index>=game.moves.length)stopAutoplay();}
-  function toggleAutoplay(){if(autoplay){stopAutoplay();return;}if(game.index>=game.moves.length)game.goto(0);autoplay=true;var b=$('#bPlay');b.textContent='Ⅱ';b.title='Jeda';b.classList.add('playing');afterChange();autoplayTimer=setInterval(stepAutoplay,850);}
+  function toggleAutoplay(){if(autoplay){stopAutoplay();return;}if(game.index>=game.moves.length)game.goto(0);autoplay=true;var b=$('#bPlay');b.textContent='Ⅱ';b.title=tr('Pause');b.classList.add('playing');afterChange();autoplayTimer=setInterval(stepAutoplay,850);}
   $('#bStart').onclick = function () { stopAutoplay(); game.goto(0); afterChange(); };
   $('#bPrev').onclick = function () { stopAutoplay(); game.goto(game.index - 1); afterChange(); };
   $('#bPlay').onclick = toggleAutoplay;
   $('#bNext').onclick = function () { stopAutoplay(); game.goto(game.index + 1); afterChange(); };
   $('#bEnd').onclick = function () { stopAutoplay(); game.goto(game.moves.length); afterChange(); };
   $('#bFlip').onclick = function () { S.flip = !S.flip; saveSettings(); layoutBoard(); renderBoard(); renderStatus(); renderLines(); renderArrows(); };
-  $('#bSound').onclick = function () { S.soundEnabled = S.soundEnabled === false; saveSettings(); this.textContent = S.soundEnabled ? '🔊' : '🔇'; this.title = S.soundEnabled ? 'Matikan suara' : 'Aktifkan suara'; if(S.soundEnabled)playSound('move-self'); };
+  $('#bSound').onclick = function () { S.soundEnabled = S.soundEnabled === false; saveSettings(); this.textContent = S.soundEnabled ? '🔊' : '🔇'; this.title = S.soundEnabled ? tr('Mute') : tr('Unmute'); if(S.soundEnabled)playSound('move-self'); };
   $('#bSound').textContent = S.soundEnabled === false ? '🔇' : '🔊';
 
   $('#bAnalyze').onclick = function () {
-    if (!engineReady) { toast('Engine Stockfish belum siap. Tunggu sampai engine selesai dimuat.'); return; }
+    if (!engineReady) { toast(tr('The Stockfish engine is not ready. Wait until it finishes loading.')); return; }
     // Jika pencarian sebelumnya sudah selesai tetapi status masih Aktif,
     // tombol memulai ulang analisis, bukan justru mematikannya.
     var stalled = analyzing && (!an.job || an.done);
@@ -1560,7 +1562,7 @@
   $('#reviewDepth').onchange = function () { S.reviewDepth = clamp(Number(this.value) || 14, 8, 30); saveSettings(); };
 
   function newGame(fen) {
-    try { game = new C.Game(fen || C.START_FEN); } catch (e) { toast('FEN tidak valid: ' + e.message, 3600); return false; }
+    try { game = new C.Game(fen || C.START_FEN); } catch (e) { toast(tr('Invalid FEN: {m}', { m: trm(e.message) }), 3600); return false; }
     paused = false; S.play.on = false;
 
     // Buang seluruh hasil dari permainan sebelumnya agar tidak ada badge,
@@ -1569,7 +1571,7 @@
     lastOpeningName = '';
     if (clsTimer) { clearTimeout(clsTimer); clsTimer = 0; }
     review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
-    reviewPlayers = { white: 'Putih', black: 'Hitam' };
+    reviewPlayers = { white: 'White', black: 'Black' };
     an = freshAn();
 
     selected = -1; selMoves = []; drag = null; promoPending = null;
@@ -1609,16 +1611,16 @@
         var san = g.pos.san(legal[mi], legal);
         if (san.replace(/[+#]+$/g, '') === target) { found = legal[mi]; break; }
       }
-      if (!found) throw new Error('Langkah PGN tidak dikenali pada ply ' + (g.moves.length + 1) + ': ' + tok);
+      if (!found) throw new Error(tr('Unrecognized PGN move at ply {n}: {t}', { n: g.moves.length + 1, t: tok }));
       g.play(found);
     }
-    if (!g.moves.length) throw new Error('PGN tidak berisi langkah yang dapat dibaca.');
+    if (!g.moves.length) throw new Error(tr('The PGN contains no readable moves.'));
     return g;
   }
 
   function copyText(t) {
     if (A && A.copy) { A.copy(t); return; }
-    if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { toast('Disalin'); }, function () { toast('Gagal menyalin'); });
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { toast(tr('Copied')); }, function () { toast(tr('Copy failed')); });
   }
   function pasteText(cb) {
     if (A && A.paste) { cb(String(A.paste() || '')); return; }
@@ -1629,14 +1631,29 @@
   // Papan Baru = setelan awal INSTAN. Catatan: WebView Android tanpa WebChromeClient membuat
   // window.confirm() selalu mengembalikan false tanpa menampilkan dialog, sehingga tombol ini dulu
   // tidak berbuat apa-apa bila sudah ada langkah. Karena itu tidak memakai confirm lagi.
+  // ---- Bahasa: English / Bahasa Indonesia
+  function applyLanguage(l, persist) {
+    I18N.setLang(l);
+    if (persist) store.set('lang', I18N.getLang());
+    I18N.applyDom();
+    $('#langSel').value = I18N.getLang();
+    var bs = $('#bSound'); if (bs) bs.title = tr(S.soundEnabled === false ? 'Unmute' : 'Mute');
+    var bp = $('#bPlay'); if (bp) bp.title = tr(autoplay ? 'Pause' : 'Autoplay');
+    refreshChip(); renderStatus(); renderMoves(); renderLines(); renderReview(); renderEngineSettings();
+    if (!A) $('#engVersion').textContent = tr('opened in a browser');
+  }
+  $('#langSel').value = I18N.getLang();
+  $('#langSel').onchange = function () { applyLanguage(this.value, true); toast(tr('Language: English')); };
+  if (I18N.getLang() !== 'en') I18N.applyDom();
+
   // Tombol Jendela Float (dulu tombol biru melayang yang menutupi header). Sekarang ada di tab Pengaturan.
   if (FLOAT) $('#bFloat').hidden = true;
   $('#bFloat').onclick = function () {
     if (A && A.openFloat) A.openFloat();
-    else toast('Jendela float hanya tersedia di aplikasi Android');
+    else toast(tr('The floating window is only available in the Android app'));
   };
   $('#bNew').onclick = function () {
-    if (newGame()) toast('Papan baru: kembali ke posisi awal');
+    if (newGame()) toast(tr('New board: back to the starting position'));
   };
   $('#bTakeback').onclick = function () {
     if (!game.moves.length) return;
@@ -1646,19 +1663,19 @@
   };
   function loadPositionText() {
     var type = $('#positionType').value, raw = $('#positionText').value.trim();
-    if (!raw) { toast('Tempel teks PGN atau FEN terlebih dahulu'); return; }
+    if (!raw) { toast(tr('Paste PGN or FEN text first')); return; }
     try {
-      if (type === 'fen') { if (newGame(raw)) toast('FEN berhasil dimuat'); }
+      if (type === 'fen') { if (newGame(raw)) toast(tr('FEN loaded')); }
       else {
         var imported = importPgnText(raw); game = imported;
-        reviewPlayers = { white: imported.headers && imported.headers.White || 'Putih',
-          black: imported.headers && imported.headers.Black || 'Hitam' };
+        reviewPlayers = { white: imported.headers && imported.headers.White || 'White',
+          black: imported.headers && imported.headers.Black || 'Black' };
         game.goto(game.moves.length);
         review = { active:false, done:false, index:0, scores:[], best:[], rows:[], moves:[], fen:'', depth:14 };
         if (eng) { eng.stop(); eng.newGame(); } afterChange();
-        toast('PGN berhasil dimuat · ' + game.moves.length + ' langkah');
+        toast(tr('PGN loaded · {n} moves', { n: game.moves.length }));
       }
-    } catch (e) { toast((type === 'fen' ? 'FEN' : 'PGN') + ' tidak valid: ' + e.message, 4200); }
+    } catch (e) { toast(tr('Invalid {k}: {m}', { k: type === 'fen' ? 'FEN' : 'PGN', m: trm(e.message) }), 4200); }
   }
   function exportPositionText() { $('#positionText').value = $('#positionType').value === 'fen' ? game.pos.fen() : game.pgn(); }
   $('#bLoadText').onclick = loadPositionText;
@@ -1674,7 +1691,7 @@
     var raw = $('#manualMove').value.trim(); if (!raw) return;
     var tokens = raw.split(/[\s,]+/).filter(Boolean), added = 0, candidate = new C.Game(game.startFen);
     try {
-      for (var replay=0; replay<game.index; replay++) { var prior=candidate.pos.parseUci(game.moves[replay].uci); if (!prior) throw new Error('Riwayat langkah saat ini rusak'); candidate.play(prior); }
+      for (var replay=0; replay<game.index; replay++) { var prior=candidate.pos.parseUci(game.moves[replay].uci); if (!prior) throw new Error(tr('The current move history is corrupted')); candidate.play(prior); }
       for (var i=0;i<tokens.length;i++) {
         var tok=tokens[i].replace(/^\d+\.(?:\.\.)?/, '').replace(/[!?+#]+$/g,''); if (!tok) continue;
         var legal=candidate.pos.legalMoves(), move=null;
@@ -1682,12 +1699,12 @@
         if (!move) { var target=tok.replace(/0-0-0/g,'O-O-O').replace(/0-0/g,'O-O');
           for(var j=0;j<legal.length;j++) if(candidate.pos.san(legal[j],legal).replace(/[+#]+$/g,'')===target){move=legal[j];break;}
         }
-        if (!move) throw new Error('Langkah tidak legal/tidak dikenal: '+tok);
+        if (!move) throw new Error(tr('Illegal or unrecognized move: {t}', { t: tok }));
         candidate.play(move); added++;
       }
-      if (!added) throw new Error('Tidak ada langkah yang dikenali');
-      game = candidate; $('#manualMove').value=''; afterChange(); toast(added+' langkah ditambahkan');
-    } catch(e) { toast(e.message,3800); }
+      if (!added) throw new Error(tr('No moves recognized'));
+      game = candidate; $('#manualMove').value=''; afterChange(); toast(tr('{n} moves added', { n: added }));
+    } catch(e) { toast(trm(e.message),3800); }
   }
   $('#bAddMove').onclick = addManualMoves;
   $('#manualMove').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();addManualMoves();}});
@@ -1758,80 +1775,80 @@
   function renderEngineSettings() {
     var root = $('#engineSettings'), scrollTop = $('#tab-engine').scrollTop;
     root.textContent = '';
-    var sA = section('Analisis');
-    sA.appendChild(field('Jumlah line (MultiPV)', 'Variasi terbaik yang ditampilkan sekaligus',
+    var sA = section(tr('Analysis'));
+    sA.appendChild(field(tr('Number of lines (MultiPV)'), tr('Best variations shown at once'),
       mkRange(S.multipv, 1, 10, 1, String, function (v) { S.multipv = v; settingChanged(true); })));
-    sA.appendChild(field('Batas analisis', 'Berhenti sendiri bila batas tercapai',
-      mkSelect([['inf', 'Tanpa batas'], ['depth', 'Depth'], ['time', 'Waktu (detik)']], S.limitMode, function (v) { S.limitMode = v; settingChanged(true); renderEngineSettings(); })));
+    sA.appendChild(field(tr('Analysis limit'), tr('Stops by itself when the limit is reached'),
+      mkSelect([['inf', tr('No limit')], ['depth', 'Depth'], ['time', tr('Time (seconds)')]], S.limitMode, function (v) { S.limitMode = v; settingChanged(true); renderEngineSettings(); })));
     if (S.limitMode === 'depth') sA.appendChild(field('Depth', null, mkNumber(S.limitDepth, 1, 99, function (v) { S.limitDepth = v; settingChanged(true); })));
-    if (S.limitMode === 'time') sA.appendChild(field('Detik per posisi', null, mkNumber(S.limitTime, 1, 3600, function (v) { S.limitTime = v; settingChanged(true); })));
-    sA.appendChild(field('Thread', 'HP ini punya ' + cores + ' inti. Terlalu banyak membuat HP panas.',
+    if (S.limitMode === 'time') sA.appendChild(field(tr('Seconds per position'), null, mkNumber(S.limitTime, 1, 3600, function (v) { S.limitTime = v; settingChanged(true); })));
+    sA.appendChild(field('Thread', tr('This phone has {n} cores. Too many will make it hot.', { n: cores }),
       mkRange(S.threads, 1, cores, 1, String, function (v) { S.threads = v; settingChanged(true); })));
-    sA.appendChild(field('Memori hash', 'Terlalu besar bisa membuat sistem menutup aplikasi',
+    sA.appendChild(field(tr('Hash memory'), tr('Too large may make the system close the app'),
       mkSelect([[16, '16 MB'], [32, '32 MB'], [64, '64 MB'], [128, '128 MB'], [256, '256 MB'], [512, '512 MB'], [1024, '1 GB']], S.hash, function (v) { S.hash = Number(v); settingChanged(true); })));
     root.appendChild(sA);
 
-    var sP = section('Main lawan mesin');
-    sP.appendChild(field('Aktifkan', 'Mesin membalas setiap langkah Anda', mkSwitch(S.play.on, function (v) {
+    var sP = section(tr('Play against the engine'));
+    sP.appendChild(field(tr('Enable'), tr('The engine replies to each of your moves'), mkSwitch(S.play.on, function (v) {
       S.play.on = v; if (v) { S.flip = S.play.color === 'b'; layoutBoard(); } saveSettings(); renderBoard(); scheduleEngine(); renderEngineSettings();
     })));
-    sP.appendChild(field('Anda bermain sebagai', null, mkSelect([['w', 'Putih'], ['b', 'Hitam']], S.play.color, function (v) {
+    sP.appendChild(field(tr('You play as'), null, mkSelect([['w', tr('White')], ['b', tr('Black')]], S.play.color, function (v) {
       S.play.color = v; S.flip = v === 'b'; saveSettings(); layoutBoard(); renderBoard(); scheduleEngine();
     })));
-    sP.appendChild(field('Batasi kekuatan (Elo)', 'Mati = kekuatan Skill Level di bawah', mkSwitch(S.play.limitStrength, function (v) {
+    sP.appendChild(field(tr('Limit strength (Elo)'), tr('Off = use the Skill Level below'), mkSwitch(S.play.limitStrength, function (v) {
       S.play.limitStrength = v; saveSettings(); renderEngineSettings(); scheduleEngine();
     })));
     var eo = eng && eng.options['UCI_Elo'], emin = eo ? eo.min : 1320, emax = eo ? eo.max : 3190;
-    if (S.play.limitStrength) sP.appendChild(field('Elo mesin', null, mkRange(clamp(S.play.elo, emin, emax), emin, emax, 10, String, function (v) { S.play.elo = v; saveSettings(); scheduleEngine(); })));
+    if (S.play.limitStrength) sP.appendChild(field(tr('Engine Elo'), null, mkRange(clamp(S.play.elo, emin, emax), emin, emax, 10, String, function (v) { S.play.elo = v; saveSettings(); scheduleEngine(); })));
     else sP.appendChild(field('Skill Level (0–20)', null, mkRange(S.play.skill, 0, 20, 1, String, function (v) { S.play.skill = v; saveSettings(); scheduleEngine(); })));
-    sP.appendChild(field('Mesin berpikir', null, mkSelect([['time', 'Per waktu'], ['depth', 'Per depth']], S.play.mode, function (v) { S.play.mode = v; saveSettings(); renderEngineSettings(); })));
-    if (S.play.mode === 'time') sP.appendChild(field('Milidetik per langkah', null, mkNumber(S.play.time, 100, 120000, function (v) { S.play.time = v; saveSettings(); })));
-    else sP.appendChild(field('Depth per langkah', null, mkNumber(S.play.depth, 1, 60, function (v) { S.play.depth = v; saveSettings(); })));
-    sP.appendChild(h('div', 'small muted', 'Pengaturan kekuatan hanya berlaku saat mesin bermain. Analisis selalu memakai kekuatan penuh.'));
+    sP.appendChild(field(tr('Engine thinks'), null, mkSelect([['time', tr('By time')], ['depth', tr('By depth')]], S.play.mode, function (v) { S.play.mode = v; saveSettings(); renderEngineSettings(); })));
+    if (S.play.mode === 'time') sP.appendChild(field(tr('Milliseconds per move'), null, mkNumber(S.play.time, 100, 120000, function (v) { S.play.time = v; saveSettings(); })));
+    else sP.appendChild(field(tr('Depth per move'), null, mkNumber(S.play.depth, 1, 60, function (v) { S.play.depth = v; saveSettings(); })));
+    sP.appendChild(h('div', 'small muted', tr('Strength settings only apply when the engine plays. Analysis always uses full strength.')));
     sP.lastChild.style.padding = '4px 0 10px';
     root.appendChild(sP);
 
-    var sN = section('Jaringan NNUE (otak evaluasi)');
+    var sN = section(tr('NNUE network (evaluation brain)'));
     nets.forEach(function (n) {
       var r = h('div', 'netrow');
-      r.appendChild(h('div', 'nm', n.name + '  ·  ' + (n.size / 1048576).toFixed(0) + ' MB' + (n.isDefault ? '  ·  bawaan' : '')));
-      if (n.active) r.appendChild(h('span', 'chip ok', 'aktif'));
+      r.appendChild(h('div', 'nm', n.name + '  ·  ' + (n.size / 1048576).toFixed(0) + ' MB' + (n.isDefault ? tr('  ·  built-in') : '')));
+      if (n.active) r.appendChild(h('span', 'chip ok', tr('active')));
       else {
-        var use = h('button', '', 'Pakai'); use.onclick = function () { useNet(n.name); }; r.appendChild(use);
-        if (!n.isDefault) { var del = h('button', '', 'Hapus'); del.onclick = function () { deleteNet(n.name); }; r.appendChild(del); }
+        var use = h('button', '', tr('Use')); use.onclick = function () { useNet(n.name); }; r.appendChild(use);
+        if (!n.isDefault) { var del = h('button', '', tr('Delete')); del.onclick = function () { deleteNet(n.name); }; r.appendChild(del); }
       }
       sN.appendChild(r);
     });
-    if (!nets.length) sN.appendChild(h('div', 'small muted', A ? 'Belum ada jaringan.' : 'Hanya tersedia di aplikasi Android.'));
-    var imp = h('button', '', 'Impor berkas .nnue…'); imp.style.margin = '10px 0 12px'; imp.disabled = !A;
+    if (!nets.length) sN.appendChild(h('div', 'small muted', A ? tr('No networks yet.') : tr('Only available in the Android app.')));
+    var imp = h('button', '', tr('Import .nnue file…')); imp.style.margin = '10px 0 12px'; imp.disabled = !A;
     imp.onclick = function () { A.importNet(); };
     sN.appendChild(imp);
-    sN.appendChild(h('div', 'small muted', 'Hanya jaringan yang cocok dengan Stockfish 19 yang bisa dipakai. Jaringan yang tidak cocok akan membuat mesin berhenti; aplikasi lalu kembali ke jaringan bawaan saat dibuka ulang.'));
+    sN.appendChild(h('div', 'small muted', tr('Only networks compatible with Stockfish 19 can be used. An incompatible network will make the engine stop; the app then goes back to the built-in network when reopened.')));
     sN.lastChild.style.padding = '0 0 10px';
     root.appendChild(sN);
 
-    var sV = section('Tampilan');
-    sV.appendChild(field('Move Classification', 'Otomatis menilai setiap langkah · minimum depth 10 (analisis normal depth 12), Brilliant/Great/Blunder diverifikasi depth 14, MultiPV 2', mkSwitch(S.moveClassification !== false, function (v) {
+    var sV = section(tr('Display'));
+    sV.appendChild(field('Move Classification', tr('Automatically grades every move · minimum depth 10 (normal analysis depth 12), Brilliant/Great/Blunder verified at depth 14, MultiPV 2'), mkSwitch(S.moveClassification !== false, function (v) {
       S.moveClassification = v; saveSettings();
       if (v) regradeAll();
       scheduleEngine();
       renderBoard();
     })));
-    sV.appendChild(field('Volume sound effect', 'Atur kekuatan suara efek (0–100%)', mkRange(clamp(Number(S.soundVolume==null?62:S.soundVolume),0,100), 0, 100, 1, function(v){return v+'%';}, function(v){S.soundVolume=v;saveSettings();} )));
-    sV.appendChild(field('Animasi gerak bidak', 'Aktifkan atau matikan animasi perpindahan, tangkapan, rokade, dan promosi.', mkSwitch(S.animate !== false, function(v){S.animate=v;saveSettings();} )));
-    sV.appendChild(field('Kecepatan animasi', 'Cepat, normal, atau lambat.', mkSelect([['fast','Cepat'],['normal','Normal'],['slow','Lambat']], S.animSpeed || 'normal', function(v){S.animSpeed=v;saveSettings();} )));
-    sV.appendChild(field('Panah langkah', null, mkSwitch(S.arrows, function (v) { S.arrows = v; saveSettings(); renderArrows(); })));
-    sV.appendChild(field('Sudut pandang saya', 'Sisi bawah papan = Anda. Skor positif = Anda unggul, panah hijau = saran untuk Anda, panah merah = perkiraan balasan lawan. Putar papan agar bermain sebagai hitam.', mkSwitch(povOn(), function (v) { S.userPov = v; saveSettings(); renderStatus(); renderLines(); renderArrows(); })));
-    sV.appendChild(field('Mode panah', 'Top Lanjutan = langkah terbaik selanjutnya · Top Alternatif = langkah terbaik di posisi sebelumnya', mkSelect([['continuation','Top Lanjutan'],['alternative','Top Alternatif']], S.arrowMode, function(v){S.arrowMode=v;settingChanged(true);})));
-    sV.appendChild(field('Sembunyikan Brilliant', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideBrilliant, function(v){S.hideBrilliant=v;saveSettings();renderBoard();renderReview();})));
-    sV.appendChild(field('Sembunyikan Great', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideGreat, function(v){S.hideGreat=v;saveSettings();renderBoard();renderReview();})));
-    sV.appendChild(field('Sembunyikan Book', 'Hanya menyembunyikan badge, bukan evaluasi', mkSwitch(S.hideBook, function(v){S.hideBook=v;saveSettings();renderBoard();renderReview();})));
-    sV.appendChild(field('Koordinat papan', null, mkSwitch(S.coords, function (v) { S.coords = v; saveSettings(); layoutBoard(); renderBoard(); })));
-    sV.appendChild(h('div','small muted','Bidak menggunakan gambar dari paket aset yang kamu kirim.'));
+    sV.appendChild(field(tr('Sound effect volume'), tr('Set the sound effect loudness (0–100%)'), mkRange(clamp(Number(S.soundVolume==null?62:S.soundVolume),0,100), 0, 100, 1, function(v){return v+'%';}, function(v){S.soundVolume=v;saveSettings();} )));
+    sV.appendChild(field(tr('Piece move animation'), tr('Turn the animation of moves, captures, castling and promotion on or off.'), mkSwitch(S.animate !== false, function(v){S.animate=v;saveSettings();} )));
+    sV.appendChild(field(tr('Animation speed'), tr('Fast, normal or slow.'), mkSelect([['fast',tr('Fast')],['normal','Normal'],['slow',tr('Slow')]], S.animSpeed || 'normal', function(v){S.animSpeed=v;saveSettings();} )));
+    sV.appendChild(field(tr('Move arrows'), null, mkSwitch(S.arrows, function (v) { S.arrows = v; saveSettings(); renderArrows(); })));
+    sV.appendChild(field(tr('My point of view'), tr('Bottom side of the board = you. Positive score = you are ahead, green arrow = suggestion for you, red arrow = expected opponent reply. Flip the board to play as Black.'), mkSwitch(povOn(), function (v) { S.userPov = v; saveSettings(); renderStatus(); renderLines(); renderArrows(); })));
+    sV.appendChild(field(tr('Arrow mode'), tr('Top Continuation = the next best move · Top Alternative = the best move in the previous position'), mkSelect([['continuation',tr('Top Continuation')],['alternative',tr('Top Alternative')]], S.arrowMode, function(v){S.arrowMode=v;settingChanged(true);})));
+    sV.appendChild(field(tr('Hide Brilliant'), tr('Only hides the badge, not the evaluation'), mkSwitch(S.hideBrilliant, function(v){S.hideBrilliant=v;saveSettings();renderBoard();renderReview();})));
+    sV.appendChild(field(tr('Hide Great'), tr('Only hides the badge, not the evaluation'), mkSwitch(S.hideGreat, function(v){S.hideGreat=v;saveSettings();renderBoard();renderReview();})));
+    sV.appendChild(field(tr('Hide Book'), tr('Only hides the badge, not the evaluation'), mkSwitch(S.hideBook, function(v){S.hideBook=v;saveSettings();renderBoard();renderReview();})));
+    sV.appendChild(field(tr('Board coordinates'), null, mkSwitch(S.coords, function (v) { S.coords = v; saveSettings(); layoutBoard(); renderBoard(); })));
+    sV.appendChild(h('div','small muted',tr('Pieces use the images from the asset pack you provided.')));
     root.appendChild(sV);
 
     // Semua opsi UCI yang dilaporkan mesin
-    var det = h('details', 'sect'), sum = h('summary', '', 'Semua opsi UCI (lanjutan)');
+    var det = h('details', 'sect'), sum = h('summary', '', tr('All UCI options (advanced)'));
     det.appendChild(sum);
     var any = false;
     if (eng) eng.order.forEach(function (name) {
@@ -1841,19 +1858,19 @@
       if (o.type === 'check') ctl = mkSwitch(cur === 'true', function (v) { S.opts[name] = String(v); settingChanged(true); });
       else if (o.type === 'spin') ctl = mkNumber(cur, o.min, o.max, function (v) { S.opts[name] = String(v); settingChanged(true); });
       else if (o.type === 'combo') ctl = mkSelect(o.vars.map(function (v) { return [v, v]; }), cur, function (v) { S.opts[name] = v; settingChanged(true); });
-      else if (o.type === 'button') { ctl = h('button', '', 'Jalankan'); ctl.onclick = function () { eng.pressButton(name); toast(name + ' dijalankan'); }; }
+      else if (o.type === 'button') { ctl = h('button', '', tr('Run')); ctl.onclick = function () { eng.pressButton(name); toast(tr('{n} executed', { n: name })); }; }
       else {
         ctl = h('input'); ctl.type = 'text'; ctl.value = cur; ctl.setAttribute('autocapitalize', 'off');
         ctl.onchange = function () { S.opts[name] = ctl.value; settingChanged(true); };
       }
       det.appendChild(field(name, o.type + (o.type === 'spin' ? ' (' + o.min + '–' + o.max + ')' : ''), ctl));
     });
-    if (!any) det.appendChild(h('div', 'small muted', 'Opsi muncul setelah mesin siap.'));
-    var rst = h('button', '', 'Reset opsi lanjutan ke bawaan'); rst.style.margin = '8px 0 12px';
+    if (!any) det.appendChild(h('div', 'small muted', tr('Options appear once the engine is ready.')));
+    var rst = h('button', '', tr('Reset advanced options to default')); rst.style.margin = '8px 0 12px';
     rst.onclick = function () {
       var o = {};
       Object.keys(S.opts).forEach(function (k) { if (eng.options[k]) o[k] = eng.options[k].def; });
-      S.opts = {}; saveSettings(); eng.setOptions(o); renderEngineSettings(); toast('Opsi dikembalikan'); scheduleEngine();
+      S.opts = {}; saveSettings(); eng.setOptions(o); renderEngineSettings(); toast(tr('Options restored')); scheduleEngine();
     };
     det.appendChild(rst);
     root.appendChild(det);
@@ -1866,11 +1883,11 @@
     try { nets = JSON.parse(A.nets()); } catch (e) { nets = []; }
   }
   function useNet(name) {
-    if (!eng || !engineReady) { toast('Tunggu mesin siap'); return; }
+    if (!eng || !engineReady) { toast(tr('Wait for the engine to be ready')); return; }
     var r;
-    try { r = JSON.parse(A.useNet(name)); } catch (e) { toast('Gagal memilih jaringan'); return; }
-    if (!r || !r.path) { toast('Jaringan tidak ditemukan'); return; }
-    toast('Memuat jaringan…', 4000);
+    try { r = JSON.parse(A.useNet(name)); } catch (e) { toast(tr('Could not select the network')); return; }
+    if (!r || !r.path) { toast(tr('Network not found')); return; }
+    toast(tr('Loading network…'), 4000);
     engineReady = false;
     eng.loadNet(r.path, function () {
       engineReady = true;
@@ -1878,7 +1895,7 @@
       store.set(CACHE_STORE_KEY, {});   // network NNUE berbeda = cache evaluasi berbeda
       A.netOk();
       refreshNets(); renderEngineSettings();
-      toast('Jaringan aktif: ' + name);
+      toast(tr('Active network: {n}', { n: name }));
       scheduleEngine(); refreshUi();
     });
   }
@@ -1890,19 +1907,19 @@
     row.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;margin-top:16px';
     box.appendChild(h('div', '', msg));
     function close() { if (ov.parentNode) ov.parentNode.removeChild(ov); }
-    var no = h('button', '', 'Batal'), yes = h('button', 'primary', 'Hapus');
+    var no = h('button', '', tr('Cancel')), yes = h('button', 'primary', tr('Delete'));
     no.onclick = close; yes.onclick = function () { close(); onYes(); };
     row.appendChild(no); row.appendChild(yes); box.appendChild(row); ov.appendChild(box);
     ov.onclick = function (e) { if (e.target === ov) close(); };
     document.body.appendChild(ov);
   }
   function deleteNet(name) {
-    askConfirm('Hapus ' + name + '?', function () { A.deleteNet(name); refreshNets(); renderEngineSettings(); });
+    askConfirm(tr('Delete {n}?', { n: name }), function () { A.deleteNet(name); refreshNets(); renderEngineSettings(); });
   }
   window.onNetImported = function (res) {
     if (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) { res = {}; } }
     refreshNets(); renderEngineSettings();
-    if (res && res.ok) toast('Diimpor: ' + res.name); else toast((res && res.error) || 'Impor dibatalkan', 4000);
+    if (res && res.ok) toast(tr('Imported: {n}', { n: res.name })); else toast((res && res.error) || tr('Import cancelled'), 4000);
   };
 
   /* -------------------------------------------------------------- konsol */
@@ -1926,7 +1943,7 @@
     var inp = $('#conIn'), cmd = inp.value.trim();
     inp.value = '';
     if (!cmd) return;
-    if (!eng) { conPush('err', 'Mesin belum tersedia.'); return; }
+    if (!eng) { conPush('err', tr('The engine is not available yet.')); return; }
     var err = eng.userCommand(cmd);
     if (err) conPush('err', err);
   });
@@ -1950,12 +1967,12 @@
   }
 
   window.onNativeReady = function (info) {
-    if (typeof info === 'string') { try { info = JSON.parse(info); } catch (e) { info = { ok: false, error: 'Data awal rusak' }; } }
-    if (!info.ok) { setChip('bad', 'Mesin gagal dimulai'); $('#engVersion').textContent = info.error || ''; $('#hint').textContent = info.error || 'Mesin gagal dimulai.'; return; }
+    if (typeof info === 'string') { try { info = JSON.parse(info); } catch (e) { info = { ok: false, error: tr('Startup data is corrupted') }; } }
+    if (!info.ok) { setChip('bad', tr('Engine failed to start')); $('#engVersion').textContent = info.error || ''; $('#hint').textContent = info.error || tr('The engine failed to start.'); return; }
     netInfo = info.net;
     refreshNets();
-    if (info.crashedNet) toast('Jaringan "' + info.crashedNet + '" membuat mesin berhenti, jadi dihapus. Kembali ke jaringan bawaan.', 7000);
-    if (!netInfo || !netInfo.path) { setChip('bad', 'Jaringan NNUE tidak ada'); $('#hint').textContent = 'Berkas jaringan NNUE tidak ditemukan. Impor lewat tab Mesin.'; return; }
+    if (info.crashedNet) toast(tr('Network "{n}" made the engine stop, so it was deleted. Reverted to the built-in network.', { n: info.crashedNet }), 7000);
+    if (!netInfo || !netInfo.path) { setChip('bad', tr('NNUE network missing')); $('#hint').textContent = tr('NNUE network file not found. Import it from the Settings tab.'); return; }
     makeController();
     eng.boot(netInfo.path);
   };
@@ -1966,9 +1983,9 @@
   window.onEngineClosed = function () {
     engineReady = false;
     if (eng) eng.engineClosed();
-    setChip('bad', 'Mesin berhenti');
-    $('#hint').textContent = 'Mesin berhenti. Jika Anda baru mengganti jaringan NNUE, tutup lalu buka ulang aplikasi.';
-    toast('Mesin berhenti. Buka ulang aplikasi.', 6000);
+    setChip('bad', tr('Engine stopped'));
+    $('#hint').textContent = tr('Engine stopped. If you just changed the NNUE network, close and reopen the app.');
+    toast(tr('Engine stopped. Reopen the app.'), 6000);
     renderLines();
   };
   window.onAppPause = function () { paused = true; if (eng && engineReady) eng.stop(); keepAwake(); };
@@ -1983,5 +2000,5 @@
   renderBoard(); renderMoves(); renderStatus(); renderLines();
   renderEngineSettings();
   if (A) A.init();
-  else { setChip('bad', 'Pratinjau (tanpa mesin)'); $('#engVersion').textContent = 'dibuka di browser'; }
+  else { setChip('bad', tr('Preview (no engine)')); $('#engVersion').textContent = tr('opened in a browser'); }
 })();

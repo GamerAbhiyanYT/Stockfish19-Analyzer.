@@ -7,6 +7,7 @@
  */
 (function (root) {
   'use strict';
+  function T(s, p) { var f = root && root.tr; if (f) return f(s, p); return p ? s.replace(/\{(\w+)\}/g, function (m, k) { return p[k]; }) : s; }
 
   // Potongan: 1..6 = P N B R Q K ; putih = +0, hitam = +8. 0 = kosong.
   var P = 1, N = 2, B = 3, R = 4, Q = 5, K = 6;
@@ -37,10 +38,10 @@
 
   Position.fromFen = function (fen) {
     var parts = String(fen).trim().split(/\s+/);
-    if (parts.length < 4) throw new Error('FEN tidak lengkap');
+    if (parts.length < 4) throw new Error(T('Incomplete FEN'));
     var pos = new Position();
     var rows = parts[0].split('/');
-    if (rows.length !== 8) throw new Error('FEN: harus 8 baris');
+    if (rows.length !== 8) throw new Error(T('FEN: must have 8 rows'));
     var kings = [0, 0];
     for (var r = 0; r < 8; r++) {
       var file = 0, row = rows[r];
@@ -48,16 +49,16 @@
         var ch = row[i];
         if (ch >= '1' && ch <= '8') { file += +ch; continue; }
         var idx = 'pnbrqk'.indexOf(ch.toLowerCase());
-        if (idx < 0 || file > 7) throw new Error('FEN: karakter tidak valid');
+        if (idx < 0 || file > 7) throw new Error(T('FEN: invalid character'));
         var col = ch === ch.toUpperCase() ? 0 : 8;
         pos.board[(7 - r) * 8 + file] = (idx + 1) | col;
         if (idx === 5) kings[col >> 3]++;
         file++;
       }
-      if (file !== 8) throw new Error('FEN: baris ' + (r + 1) + ' tidak berisi 8 kotak');
+      if (file !== 8) throw new Error(T('FEN: row {n} does not contain 8 squares', { n: r + 1 }));
     }
-    if (kings[0] !== 1 || kings[1] !== 1) throw new Error('FEN: harus ada tepat satu raja tiap warna');
-    if (parts[1] !== 'w' && parts[1] !== 'b') throw new Error('FEN: giliran harus w atau b');
+    if (kings[0] !== 1 || kings[1] !== 1) throw new Error(T('FEN: each side must have exactly one king'));
+    if (parts[1] !== 'w' && parts[1] !== 'b') throw new Error(T('FEN: side to move must be w or b'));
     pos.turn = parts[1] === 'w' ? 0 : 1;
     pos.castle = 0;
     if (parts[2].indexOf('K') >= 0) pos.castle |= 1;
@@ -69,7 +70,7 @@
     pos.full = parts[5] !== undefined ? (parseInt(parts[5], 10) || 1) : 1;
     pos._sanitizeCastling();
     // Raja pihak yang tidak jalan tidak boleh sedang diskak.
-    if (pos._attacked(pos._kingSq(1 - pos.turn), pos.turn)) throw new Error('FEN: posisi tidak sah (raja lawan sedang diskak)');
+    if (pos._attacked(pos._kingSq(1 - pos.turn), pos.turn)) throw new Error(T('FEN: illegal position (the opponent’s king is in check)'));
     return pos;
   };
 
@@ -411,22 +412,22 @@
   Game.prototype.status = function () {
     var p = this.pos, legal = p.legalMoves();
     if (!legal.length) {
-      if (p.inCheck()) return { over: true, result: p.turn ? '1-0' : '0-1', reason: 'Skakmat' };
-      return { over: true, result: '1/2-1/2', reason: 'Remis (stalemate)' };
+      if (p.inCheck()) return { over: true, result: p.turn ? '1-0' : '0-1', reason: T('Checkmate') };
+      return { over: true, result: '1/2-1/2', reason: T('Draw (stalemate)') };
     }
-    if (p.insufficientMaterial()) return { over: true, result: '1/2-1/2', reason: 'Remis (materi tidak cukup)' };
-    if (p.half >= 100) return { over: true, result: '1/2-1/2', reason: 'Remis (aturan 50 langkah)' };
+    if (p.insufficientMaterial()) return { over: true, result: '1/2-1/2', reason: T('Draw (insufficient material)') };
+    if (p.half >= 100) return { over: true, result: '1/2-1/2', reason: T('Draw (50-move rule)') };
     var key = p.repKey(), count = 0;
     var q = this.start.clone(), keys = [q.repKey()];
     for (var i = 0; i < this.index; i++) { q.make(q.parseUci(this.moves[i].uci)); keys.push(q.repKey()); }
     for (var j = 0; j < keys.length; j++) if (keys[j] === key) count++;
-    if (count >= 3) return { over: true, result: '1/2-1/2', reason: 'Remis (pengulangan 3x)' };
+    if (count >= 3) return { over: true, result: '1/2-1/2', reason: T('Draw (threefold repetition)') };
     return null;
   };
 
   Game.prototype.pgn = function (headers) {
     var h = headers || {}, out = '';
-    var tags = { Event: 'Analisis Stockfish', Site: '?', Date: '????.??.??', Round: '-', White: '?', Black: '?', Result: '*' };
+    var tags = { Event: 'Stockfish Analysis', Site: '?', Date: '????.??.??', Round: '-', White: '?', Black: '?', Result: '*' };
     for (var k in h) tags[k] = h[k];
     var st = this.status();
     if (st && !h.Result) tags.Result = st.result;

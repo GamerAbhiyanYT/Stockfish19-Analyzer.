@@ -348,3 +348,7 @@ html.float .board-feedback { min-width: 20px; min-height: 20px; }
 .qt-btn[hidden] { display: none; }
 html.float #quickTools { padding-bottom: 8px; }
 html.float .qt-btn { min-height: 52px; }
+
+/* Pilihan bahasa (tab Pengaturan) */
+#langBox { padding-bottom: 12px; }
+#langSel { display: block; width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 12px 10px; min-height: 46px; font-size: 16px; }

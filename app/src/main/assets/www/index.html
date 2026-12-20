@@ -3,7 +3,7 @@
   Copyright (C) 2026 GamerAbhiyan
   GPL-3.0-or-later (bagian dari proyek yang memuat Stockfish).
 -->
-<html lang="id">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
@@ -17,16 +17,16 @@
   <header id="top">
     <div class="brand">
       <span class="logo">♞</span>
-      <div><div class="title">Analisis Stockfish</div><div class="sub" id="engVersion">memuat…</div></div>
+      <div><div class="title">Stockfish Analysis</div><div class="sub" id="engVersion">loading…</div></div>
     </div>
-    <div id="engStatus" class="chip warn">Memuat mesin…</div>
+    <div id="engStatus" class="chip warn">Loading engine…</div>
   </header>
 
   <main id="stage">
     <section id="boardArea">
-      <div id="evalbar" style="width:26px;flex:0 0 26px;position:relative;overflow:hidden" title="Bar evaluasi (sisi bawah = Anda). Angka = keunggulan dalam nilai pion: +1.5 = Anda unggul 1,5 pion, −1.5 = lawan unggul 1,5 pion, M3 = skakmat dalam 3 langkah."><div id="evalFill"></div><span id="evalB" class="evnum" style="position:absolute;left:0;right:0;top:3px;text-align:center;font:800 10px/1 system-ui,sans-serif;white-space:nowrap;overflow:hidden;color:#f1f1f1"></span><span id="evalW" class="evnum" style="position:absolute;left:0;right:0;bottom:3px;text-align:center;font:800 10px/1 system-ui,sans-serif;white-space:nowrap;overflow:hidden;color:#1b1b1b"></span></div>
+      <div id="evalbar" style="width:26px;flex:0 0 26px;position:relative;overflow:hidden" title="Evaluation bar (bottom side = you). The number is the advantage in pawns: +1.5 = you are ahead by 1.5 pawns, −1.5 = the opponent is ahead by 1.5 pawns, M3 = checkmate in 3 moves."><div id="evalFill"></div><span id="evalB" class="evnum" style="position:absolute;left:0;right:0;top:3px;text-align:center;font:800 10px/1 system-ui,sans-serif;white-space:nowrap;overflow:hidden;color:#f1f1f1"></span><span id="evalW" class="evnum" style="position:absolute;left:0;right:0;bottom:3px;text-align:center;font:800 10px/1 system-ui,sans-serif;white-space:nowrap;overflow:hidden;color:#1b1b1b"></span></div>
       <div id="boardWrap">
-        <div id="board" role="grid" aria-label="Papan catur"></div>
+        <div id="board" role="grid" aria-label="Chess board"></div>
         <svg id="arrows" viewBox="0 0 8 8" preserveAspectRatio="none" aria-hidden="true"></svg>
         <div id="ghost" aria-hidden="true"></div>
       </div>
@@ -34,32 +34,32 @@
 
     <div id="status"></div>
 
-    <nav id="controls" aria-label="Navigasi langkah">
-      <button id="bStart" title="Ke posisi awal">|&lt;&lt;</button>
-      <button id="bPrev" title="Langkah sebelumnya">←</button>
-      <button id="bPlay" title="Putar otomatis">▶</button>
-      <button id="bNext" title="Langkah selanjutnya">→</button>
-      <button id="bEnd" title="Ke posisi akhir">&gt;&gt;|</button>
-      <button id="bFlip" title="Putar papan">⟲</button>
-      <button id="bSound" title="Matikan suara">🔊</button>
+    <nav id="controls" aria-label="Move navigation">
+      <button id="bStart" title="Go to start">|&lt;&lt;</button>
+      <button id="bPrev" title="Previous move">←</button>
+      <button id="bPlay" title="Autoplay">▶</button>
+      <button id="bNext" title="Next move">→</button>
+      <button id="bEnd" title="Go to end">&gt;&gt;|</button>
+      <button id="bFlip" title="Flip board">⟲</button>
+      <button id="bSound" title="Mute">🔊</button>
     </nav>
   </main>
 
   <section id="panel">
     <div id="tabs" role="tablist">
-      <button data-tab="analysis" class="on">Analisis</button>
-      <button data-tab="moves">Langkah</button>
-      <button data-tab="engine">Pengaturan</button>
-      <button data-tab="console">Konsol</button>
+      <button data-tab="analysis" class="on">Analysis</button>
+      <button data-tab="moves">Moves</button>
+      <button data-tab="engine">Settings</button>
+      <button data-tab="console">Console</button>
     </div>
 
     <div class="tabbody on" id="tab-analysis">
       <div class="row between">
-        <button id="bAnalyze" class="primary" disabled>● Live Analysis: Aktif</button>
+        <button id="bAnalyze" class="primary" disabled>● Live Analysis: On</button>
         <div id="sumInfo" class="muted small">—</div>
       </div>
       <div class="review-tools">
-        <button id="bReview" class="review-button" disabled>♟ Analisis seluruh permainan</button>
+        <button id="bReview" class="review-button" disabled>♟ Analyze the whole game</button>
         <label for="reviewDepth">Depth</label>
         <select id="reviewDepth">
           <option value="10">10</option><option value="12">12</option>
@@ -79,18 +79,18 @@
     <div class="tabbody" id="tab-moves">
       <div id="movelist"></div>
       <div class="btnrow">
-        <button id="bTakeback">Batalkan langkah terakhir</button>
+        <button id="bTakeback">Undo last move</button>
       </div>
       <div class="import-tools">
-        <label for="positionType">Jenis data</label>
-        <select id="positionType"><option value="pgn">PGN — riwayat permainan</option><option value="fen">FEN — posisi papan</option></select>
-        <textarea id="positionText" rows="5" spellcheck="false" placeholder="Tempel teks PGN atau FEN di sini…"></textarea>
-        <div class="btnrow"><button id="bLoadText" class="primary">Muat / Import</button><button id="bExportText">Ekspor ke textbox</button><button id="bCopyText">Salin teks</button></div>
+        <label for="positionType">Data type</label>
+        <select id="positionType"><option value="pgn">PGN — game history</option><option value="fen">FEN — board position</option></select>
+        <textarea id="positionText" rows="5" spellcheck="false" placeholder="Paste PGN or FEN text here…"></textarea>
+        <div class="btnrow"><button id="bLoadText" class="primary">Load / Import</button><button id="bExportText">Export to textbox</button><button id="bCopyText">Copy text</button></div>
       </div>
       <div class="manual-tools">
-        <label for="manualMove">Masukkan langkah (SAN atau UCI)</label>
-        <input id="manualMove" type="text" autocomplete="off" autocapitalize="off" placeholder="Contoh: e4, Nf3, e2e4">
-        <button id="bAddMove">Tambah langkah</button>
+        <label for="manualMove">Enter a move (SAN or UCI)</label>
+        <input id="manualMove" type="text" autocomplete="off" autocapitalize="off" placeholder="Example: e4, Nf3, e2e4">
+        <button id="bAddMove">Add move</button>
       </div>
       <div id="fenShow" class="mono small muted"></div>
       <div class="btnrow legacy-actions" hidden><button id="bCopyFen"></button><button id="bPasteFen"></button><button id="bCopyPgn"></button><button id="bImportPgn"></button><button id="bSharePgn"></button></div>
@@ -98,9 +98,13 @@
 
     <div class="tabbody" id="tab-engine">
       <div id="quickTools" class="sect">
-        <h3>Aksi cepat</h3>
-        <button id="bFloat" class="qt-btn qt-float"><span class="qt-ic">⧉</span><span class="qt-tx"><b>Buka Jendela Float</b><small>Analisis mengambang di atas aplikasi lain</small></span></button>
-        <button id="bNew" class="qt-btn qt-reset"><span class="qt-ic">↺</span><span class="qt-tx"><b>Papan Baru</b><small>Reset instan ke posisi awal</small></span></button>
+        <h3>Quick actions</h3>
+        <button id="bFloat" class="qt-btn qt-float"><span class="qt-ic">⧉</span><span class="qt-tx"><b>Open Floating Window</b><small>Analysis floating above other apps</small></span></button>
+        <button id="bNew" class="qt-btn qt-reset"><span class="qt-ic">↺</span><span class="qt-tx"><b>New Board</b><small>Instant reset to the starting position</small></span></button>
+      </div>
+      <div id="langBox" class="sect">
+        <h3>Language / Bahasa</h3>
+        <select id="langSel" aria-label="Language / Bahasa"><option value="en">English</option><option value="id">Bahasa Indonesia</option></select>
       </div>
       <div id="engineSettings"></div>
     </div>
@@ -108,17 +112,18 @@
     <div class="tabbody" id="tab-console">
       <div id="conLog" class="mono"></div>
       <form id="conForm" autocomplete="off">
-        <input id="conIn" type="text" inputmode="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="perintah UCI, mis. d  atau  go depth 15">
-        <button type="submit">Kirim</button>
+        <input id="conIn" type="text" inputmode="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="UCI command, e.g. d  or  go depth 15">
+        <button type="submit">Send</button>
       </form>
-      <div class="muted small">Ketik <span class="mono">stop</span> untuk menghentikan pencarian. Opsi hanya bisa diubah saat mesin diam.</div>
+      <div class="muted small">Type <span class="mono">stop</span> to stop the search. Options can only be changed while the engine is idle.</div>
     </div>
   </section>
 </div>
 
-<div id="promo" hidden><div class="card"><div class="small muted">Promosi menjadi:</div><div id="promoBtns"></div></div></div>
+<div id="promo" hidden><div class="card"><div class="small muted">Promote to:</div><div id="promoBtns"></div></div></div>
 <div id="toast" hidden></div>
 
+<script src="i18n.js"></script>
 <script src="chess.js"></script>
 <script src="engine.js"></script>
 <script src="assets.js"></script>
