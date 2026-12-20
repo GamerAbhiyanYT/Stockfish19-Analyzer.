@@ -148,16 +148,16 @@ public class MainActivity extends Activity {
         super.onActivityResult(req, res, data);
         if (req == REQ_OVERLAY) {
             if (Settings.canDrawOverlays(this)) openFloatingAnalysis();
-            else Toast.makeText(this, "Izin jendela mengambang belum diberikan.", Toast.LENGTH_SHORT).show();
+            else Toast.makeText(this, Lang.t(this, "Floating window permission was not granted.", "Izin jendela mengambang belum diberikan."), Toast.LENGTH_SHORT).show();
             return;
         }
         if (req != REQ_IMPORT) return;
         if (res != RESULT_OK || data == null || data.getData() == null) {
-            callJsFn("onNetImported", "{\"ok\":false,\"error\":\"Impor dibatalkan\"}");
+            callJsFn("onNetImported", "{\"ok\":false,\"error\":\"" + Lang.t(this, "Import cancelled", "Impor dibatalkan") + "\"}");
             return;
         }
         final Uri uri = data.getData();
-        toast("Mengimpor jaringan…");
+        toast(Lang.t(this, "Importing network…", "Mengimpor jaringan…"));
         new Thread(() -> {
             JSONObject r = new JSONObject();
             try {
@@ -266,7 +266,7 @@ public class MainActivity extends Activity {
             main.post(() -> {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                 cm.setPrimaryClip(ClipData.newPlainText("catur", text));
-                Toast.makeText(MainActivity.this, "Disalin", Toast.LENGTH_SHORT).show();
+                Toast.makeText(MainActivity.this, Lang.t(MainActivity.this, "Copied", "Disalin"), Toast.LENGTH_SHORT).show();
             });
         }
 
@@ -291,7 +291,7 @@ public class MainActivity extends Activity {
                 Intent i = new Intent(Intent.ACTION_SEND);
                 i.setType("text/plain");
                 i.putExtra(Intent.EXTRA_TEXT, text);
-                startActivity(Intent.createChooser(i, "Bagikan PGN"));
+                startActivity(Intent.createChooser(i, Lang.t(MainActivity.this, "Share PGN", "Bagikan PGN")));
             });
         }
     }
@@ -330,16 +330,16 @@ public class MainActivity extends Activity {
                 }
             });
             if (fresh && !EngineBridge.start(new File(getFilesDir(), "stockfish").getAbsolutePath())) {
-                r.put("ok", false).put("error", "Gagal menjalankan Stockfish (JNI).");
+                r.put("ok", false).put("error", Lang.t(this, "Failed to start Stockfish (JNI).", "Gagal menjalankan Stockfish (JNI)."));
             } else {
                 r.put("ok", true).put("fresh", fresh);
                 if (crashed != null) r.put("crashedNet", crashed);
                 if (active != null) r.put("net", nets.describe(active));
             }
         } catch (UnsatisfiedLinkError e) {
-            put(r, "Pustaka native tidak cocok dengan CPU HP ini: " + e.getMessage());
+            put(r, Lang.t(this, "The native library does not match this phone's CPU: ", "Pustaka native tidak cocok dengan CPU HP ini: ") + e.getMessage());
         } catch (Exception e) {
-            put(r, "Gagal menyiapkan mesin: " + e.getMessage());
+            put(r, Lang.t(this, "Failed to prepare the engine: ", "Gagal menyiapkan mesin: ") + e.getMessage());
         }
         callJsFn("onNativeReady", r.toString());
     }

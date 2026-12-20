@@ -82,7 +82,7 @@ public class FloatingAnalysisService extends Service {
         createChannel();
         startForeground(NOTIFICATION_ID, notification());
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Izin tampil di atas aplikasi lain belum aktif.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Lang.t(this, "Permission to display over other apps is not enabled.", "Izin tampil di atas aplikasi lain belum aktif."), Toast.LENGTH_LONG).show();
             stopSelf();
             return;
         }
@@ -99,9 +99,9 @@ public class FloatingAnalysisService extends Service {
 
     private void createChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel c = new NotificationChannel(CHANNEL, "Jendela analisis catur",
+            NotificationChannel c = new NotificationChannel(CHANNEL, Lang.t(this, "Chess analysis window", "Jendela analisis catur"),
                     NotificationManager.IMPORTANCE_LOW);
-            c.setDescription("Menjaga jendela analisis Stockfish tetap tersedia di atas aplikasi lain.");
+            c.setDescription(Lang.t(this, "Keeps the Stockfish analysis window available above other apps.", "Menjaga jendela analisis Stockfish tetap tersedia di atas aplikasi lain."));
             ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(c);
         }
     }
@@ -113,8 +113,8 @@ public class FloatingAnalysisService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
         return b.setSmallIcon(android.R.drawable.ic_menu_search)
-                .setContentTitle("Analisis Stockfish (jendela float)")
-                .setContentText("Papan analisis catur mengambang sedang aktif")
+                .setContentTitle(Lang.t(this, "Stockfish Analysis (floating window)", "Analisis Stockfish (jendela float)"))
+                .setContentText(Lang.t(this, "The floating chess analysis board is active", "Papan analisis catur mengambang sedang aktif"))
                 .setContentIntent(pi).setOngoing(true).build();
     }
 
@@ -168,7 +168,7 @@ public class FloatingAnalysisService extends Service {
         header.setPadding(dp(12), 0, dp(2), 0);
         TextView logo = label("\u265E", 20, C_ACCENT, false);
         header.addView(logo, new LinearLayout.LayoutParams(-2, -2));
-        TextView title = label("Analisis Stockfish", 14, C_TEXT, true);
+        TextView title = label(Lang.t(this, "Stockfish Analysis", "Analisis Stockfish"), 14, C_TEXT, true);
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1f);
         tp.leftMargin = dp(8);
         header.addView(title, tp);
@@ -326,16 +326,16 @@ public class FloatingAnalysisService extends Service {
                 @Override public void onClosed() { callJs("onEngineClosed()"); }
             });
             if (fresh && !EngineBridge.start(new File(getFilesDir(), "stockfish").getAbsolutePath())) {
-                r.put("ok", false).put("error", "Gagal menjalankan Stockfish (JNI).");
+                r.put("ok", false).put("error", Lang.t(this, "Failed to start Stockfish (JNI).", "Gagal menjalankan Stockfish (JNI)."));
             } else {
                 r.put("ok", true).put("fresh", fresh);
                 if (crashed != null) r.put("crashedNet", crashed);
                 if (activeNet != null) r.put("net", nets.describe(activeNet));
             }
         } catch (UnsatisfiedLinkError e) {
-            putError(r, "Pustaka native tidak cocok dengan CPU HP ini: " + e.getMessage());
+            putError(r, Lang.t(this, "The native library does not match this phone's CPU: ", "Pustaka native tidak cocok dengan CPU HP ini: ") + e.getMessage());
         } catch (Exception e) {
-            putError(r, "Gagal menyiapkan mesin: " + e.getMessage());
+            putError(r, Lang.t(this, "Failed to prepare the engine: ", "Gagal menyiapkan mesin: ") + e.getMessage());
         }
         callJs("onNativeReady(" + r.toString() + ")");
     }
@@ -361,11 +361,12 @@ public class FloatingAnalysisService extends Service {
         // Jendela float punya permainan sendiri; bila kunci belum ada, pakai nilai aplikasi utama
         // (jadi tampilan, suara, dan setelan mesin langsung sama).
         @JavascriptInterface public String getPref(String k) {
+            if ("lang".equals(k)) return ui.getString(k, "");        // bahasa: satu sumber (aplikasi utama)
             String v = fp.getString(k, null);
             return v != null ? v : ui.getString(k, "");
         }
 
-        @JavascriptInterface public void setPref(String k, String v) { fp.edit().putString(k, v).apply(); }
+        @JavascriptInterface public void setPref(String k, String v) { (("lang".equals(k)) ? ui : fp).edit().putString(k, v).apply(); }
 
         @JavascriptInterface public int cores() { return Math.max(1, Runtime.getRuntime().availableProcessors()); }
 
@@ -389,7 +390,7 @@ public class FloatingAnalysisService extends Service {
 
         @JavascriptInterface public boolean deleteNet(String name) { return nets.delete(name); }
 
-        @JavascriptInterface public void importNet() { toast("Impor jaringan NNUE dilakukan dari aplikasi utama."); }
+        @JavascriptInterface public void importNet() { toast(Lang.t(FloatingAnalysisService.this, "NNUE network import is done from the main app.", "Impor jaringan NNUE dilakukan dari aplikasi utama.")); }
 
         @JavascriptInterface public void setKeepAwake(boolean on) { /* jendela float tidak mengatur layar */ }
 
@@ -397,7 +398,7 @@ public class FloatingAnalysisService extends Service {
             main.post(() -> {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                 cm.setPrimaryClip(ClipData.newPlainText("catur", text));
-                Toast.makeText(FloatingAnalysisService.this, "Disalin", Toast.LENGTH_SHORT).show();
+                Toast.makeText(FloatingAnalysisService.this, Lang.t(FloatingAnalysisService.this, "Copied", "Disalin"), Toast.LENGTH_SHORT).show();
             });
         }
 
@@ -414,7 +415,7 @@ public class FloatingAnalysisService extends Service {
                 Intent i = new Intent(Intent.ACTION_SEND);
                 i.setType("text/plain");
                 i.putExtra(Intent.EXTRA_TEXT, text);
-                Intent chooser = Intent.createChooser(i, "Bagikan PGN");
+                Intent chooser = Intent.createChooser(i, Lang.t(FloatingAnalysisService.this, "Share PGN", "Bagikan PGN"));
                 chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(chooser);
             });

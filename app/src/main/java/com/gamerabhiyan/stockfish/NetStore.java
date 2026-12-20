@@ -81,9 +81,9 @@ final class NetStore {
         if (out.exists() && !out.delete()) {
             //noinspection ResultOfMethodCallIgnored
             tmp.delete();
-            throw new IOException("Tidak bisa menimpa " + out.getName());
+            throw new IOException(Lang.t(ctx, "Cannot overwrite ", "Tidak bisa menimpa ") + out.getName());
         }
-        if (!tmp.renameTo(out)) throw new IOException("Gagal menamai ulang " + out.getName());
+        if (!tmp.renameTo(out)) throw new IOException(Lang.t(ctx, "Failed to rename ", "Gagal menamai ulang ") + out.getName());
     }
 
     String active() {
@@ -162,11 +162,11 @@ final class NetStore {
         if (name.startsWith(".")) name = "_" + name;
         if (!name.endsWith(".nnue")) name += ".nnue";
         if (name.length() > 100) name = name.substring(name.length() - 100);
-        if (name.equals(defaultName())) throw new IOException("Nama itu dipakai jaringan bawaan; ganti nama berkasnya.");
+        if (name.equals(defaultName())) throw new IOException(Lang.t(ctx, "That name is used by the built-in network; rename the file.", "Nama itu dipakai jaringan bawaan; ganti nama berkasnya."));
 
         File tmp = new File(dir, name + ".import");
         try (InputStream in = ctx.getContentResolver().openInputStream(uri)) {
-            if (in == null) throw new IOException("Tidak bisa membuka berkas");
+            if (in == null) throw new IOException(Lang.t(ctx, "Cannot open the file", "Tidak bisa membuka berkas"));
             byte[] head = new byte[4];
             int got = 0;
             while (got < 4) {
@@ -176,7 +176,7 @@ final class NetStore {
             }
             int magic = (head[0] & 0xFF) | (head[1] & 0xFF) << 8 | (head[2] & 0xFF) << 16 | (head[3] & 0xFF) << 24;
             if (got < 4 || magic != MAGIC)
-                throw new IOException("Bukan jaringan NNUE untuk Stockfish 19 (header tidak cocok).");
+                throw new IOException(Lang.t(ctx, "Not an NNUE network for Stockfish 19 (header mismatch).", "Bukan jaringan NNUE untuk Stockfish 19 (header tidak cocok)."));
             try (OutputStream out = new FileOutputStream(tmp)) {
                 out.write(head);
                 byte[] buf = new byte[1 << 16];
@@ -191,15 +191,15 @@ final class NetStore {
         if (tmp.length() < MIN_SIZE) {
             //noinspection ResultOfMethodCallIgnored
             tmp.delete();
-            throw new IOException("Berkas terlalu kecil untuk jaringan NNUE.");
+            throw new IOException(Lang.t(ctx, "The file is too small to be an NNUE network.", "Berkas terlalu kecil untuk jaringan NNUE."));
         }
         File dst = file(name);
         if (dst.exists() && !dst.delete()) {
             //noinspection ResultOfMethodCallIgnored
             tmp.delete();
-            throw new IOException("Tidak bisa menimpa jaringan lama (sedang aktif?)");
+            throw new IOException(Lang.t(ctx, "Cannot overwrite the old network (is it active?)", "Tidak bisa menimpa jaringan lama (sedang aktif?)"));
         }
-        if (!tmp.renameTo(dst)) throw new IOException("Gagal menyimpan jaringan");
+        if (!tmp.renameTo(dst)) throw new IOException(Lang.t(ctx, "Failed to save the network", "Gagal menyimpan jaringan"));
         return name;
     }
 }
