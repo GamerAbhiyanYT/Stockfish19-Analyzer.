@@ -116,3 +116,21 @@ Penyebab patah-patah pada versi sebelumnya: overlay `position:fixed` dengan klon
 - Tombol FLOAT memindahkan aplikasi utama ke latar (`moveTaskToBack`) supaya mesin diserahkan bersih; `onAppResume` menerapkan ulang opsi mesin.
 - `style.css`: blok `html.float` (papan menyesuaikan ukuran jendela). Tes baru: `tools/float_test.js`.
 - `tools/mock_android.js` (versi tanpa perbaikan skakmat) diganti; `openings.js` dibuat ulang dengan `tools/build_openings.js` (versi repo sebelumnya basi, tanpa `OPENING_BOOK_MOVES`); `live_queue_test`/`verify_test` disesuaikan dengan default baru (depth 18, DEEP_OK 12).
+
+## Sudut pandang pengguna + angka bar evaluasi (20 Des)
+
+- Sisi di bawah papan = pengguna (papan dibalik = pengguna hitam). Skor besar dan skor tiap baris Live Analysis ditampilkan dari sudut pandang pengguna (positif = pengguna unggul); status menambahkan "(Anda)"/"(lawan)"; panah hijau = saran untuk pengguna, panah merah = perkiraan balasan lawan. Sakelar "Sudut pandang saya" di Pengaturan > Tampilan. Tes: `tools/pov_test.js`.
+- Bar evaluasi menampilkan angka di sisi yang unggul (pion; "M3" = mat dalam 3 langkah), lebar 26px.
+
+## Float ke Pengaturan, angka Evaluation Bar, Papan Baru
+- **Tombol FLOAT**: tombol biru melayang (di Java) dihapus karena menutupi header/status mesin. Sekarang tombol besar biru
+  "Buka Jendela Float" ada di tab **Pengaturan** (dulu "Mesin") bagian "Aksi cepat". Jembatan baru `Android.openFloat()`
+  di `MainActivity.java`. Disembunyikan di dalam jendela float itu sendiri.
+- **Papan Baru**: dipindah dari tab Langkah (bersebelahan dengan "Batalkan langkah terakhir") ke "Aksi cepat" di tab
+  Pengaturan: tombol merah besar, jarak 18 px dari tombol lain. Tetap instan (satu ketukan, tanpa confirm()).
+- **Evaluation Bar**: angka kini bertanda dari sudut pandang Anda (+1.5 = Anda unggul 1,5 pion, −1.5 = lawan unggul,
+  M3 = skakmat 3 langkah), ukuran font menyesuaikan panjang teks (10/9/8 px) dan tidak pernah keluar dari bar.
+  Gaya penting angka & lebar bar juga ditulis inline di index.html supaya tetap benar walau style.css lama.
+  `--bs` dikoreksi (100vw-62px): sebelumnya papan lebih lebar dari ruang yang ada sehingga bar tergencet.
+- Tes: `tools/quick_test.js` (baru). `mock_android.js`: timer pencarian lama tidak lagi mematikan pencarian baru
+  (penyebab tes sesekali gagal, bukan bug aplikasi).
