@@ -402,3 +402,10 @@ html.float #openingName { height:20px; line-height:20px; font-size:12px; }
 .rc-head { min-height:28px; border-top:0; }
 .rc-head .rc-label, .rc-head .rc-num { font-size:11px; font-weight:700; color:#c5d0c6; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rc-head .rc-num { padding:0 2px; }
+
+#clocks { display:flex; justify-content:center; gap:10px; margin:2px 0 4px; font-variant-numeric:tabular-nums; }
+#clocks[hidden] { display:none; }
+#clocks .clk { padding:3px 10px; border-radius:8px; background:#2b2926; color:#bbb; font-weight:700; font-size:13px; }
+#clocks .clk.run { background:#3a5945; color:#fff; }
+#clocks .clk.low { background:#7a2a24; color:#fff; }
+.qt-draw { background:#27324a; border:1px solid #4b6aa8; color:#dbe6ff; }

@@ -237,7 +237,7 @@
   var DEF = {
     multipv: 4, threads: Math.min(4, Math.max(1, cores)), hash: 256, soundEnabled: true, soundVolume: 62, animate: true, animSpeed: 'normal',
     limitMode: 'depth', limitDepth: 18, limitTime: 3600, reviewDepth: 18,
-    play: { on: false, color: 'w', limitStrength: true, elo: 1500, skill: 10, mode: 'time', time: 1000, depth: 10 },
+    play: { on: false, clock: 0, color: 'w', limitStrength: true, elo: 1500, skill: 10, mode: 'time', time: 1000, depth: 10 },
     opts: {}, flip: false, userPov: true, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', moveClassification: true, liveAnalysis: true, hideBrilliant: false, hideGreat: false, hideBook: false
   };
   var S = (function () {
@@ -491,11 +491,90 @@
     playSound(list[0]);
     if (list[1]) setTimeout(function () { playSound(list[1]); }, 230);
   }
+
+  // ---- Premove (langkah pra-set saat giliran mesin), tawaran seri, dan jam bermain ----
+  var premove = null, premoveSel = -1, agreedDraw = false, timeLoss = null;
+  function userColorValue() { return S.play.color === 'w' ? 0 : 1; }
+  function premoveTurn() {
+    return S.play.on && !game.status() && game.index === game.moves.length && game.pos.turn !== userColorValue() && $('#promo').hidden;
+  }
+  function premoveTap(sq) {
+    var p = game.pos.board[sq], mine = p && C.colorOf(p) === userColorValue();
+    if (premoveSel >= 0 && sq === premoveSel) { premoveSel = -1; premove = null; selected = -1; selMoves = []; renderBoard(); return; }
+    if (premoveSel >= 0 && !mine) {
+      premove = { from: premoveSel, to: sq }; premoveSel = -1; selected = -1; selMoves = []; renderBoard();
+      toast(tr('Premove set'), 900); return;
+    }
+    if (mine) { premoveSel = sq; selected = sq; selMoves = []; renderBoard(); return; }
+    premove = null; premoveSel = -1; selected = -1; selMoves = []; renderBoard();
+  }
+  function runPremove() {
+    var pm = premove; premove = null; premoveSel = -1;
+    if (!pm || !humanTurn() || game.status()) return false;
+    var c = game.pos.legalMoves().filter(function (m) { return m.from === pm.from && m.to === pm.to; });
+    if (!c.length) { playSound('illegal'); return false; }
+    var m = c.filter(function (x) { return x.promo === C.Q; })[0] || c[0];
+    playMove(m, 'premove'); return true;
+  }
+  function soundStart() { playSound('game-start'); }
+
+  var clock = { w: 0, b: 0, last: 0, warned: false, timer: 0 };
+  function clockOn() { return S.play.on && Number(S.play.clock) > 0; }
+  function resetClock() {
+    var ms = (Number(S.play.clock) || 0) * 60000;
+    clock.w = clock.b = ms; clock.last = Date.now(); clock.warned = false; timeLoss = null;
+    renderClocks();
+  }
+  function fmtClock(ms) {
+    var t = Math.max(0, Math.ceil(ms / 1000)), m = Math.floor(t / 60), sec = t % 60;
+    return m + ':' + (sec < 10 ? '0' : '') + sec;
+  }
+  function renderClocks() {
+    var el = $('#clocks'); if (!el) return;
+    if (!clockOn()) { el.hidden = true; return; }
+    el.hidden = false;
+    var me = userColorValue() === 0 ? 'w' : 'b', op = me === 'w' ? 'b' : 'w';
+    var run = !game.status() && !timeLoss && game.moves.length >= 1 && game.index === game.moves.length, turn = game.pos.turn === 0 ? 'w' : 'b';
+    el.innerHTML = '';
+    [[op, tr('Opponent')], [me, tr('You')]].forEach(function (p) {
+      var c = h('span', 'clk' + (run && turn === p[0] ? ' run' : '') + (p[0] === me && clock[p[0]] <= 10000 ? ' low' : ''), p[1] + ' ' + fmtClock(clock[p[0]]));
+      el.appendChild(c);
+    });
+  }
+  function clockTick() {
+    var now = Date.now(), dt = now - clock.last; clock.last = now;
+    if (!clockOn()) { renderClocks(); return; }
+    if (paused || dt > 5000 || game.status() || timeLoss || game.moves.length < 1 || game.index !== game.moves.length) { renderClocks(); return; }
+    var side = game.pos.turn === 0 ? 'w' : 'b', me = userColorValue() === 0 ? 'w' : 'b';
+    clock[side] = Math.max(0, clock[side] - dt);
+    if (side === me && clock[me] <= 10000 && clock[me] > 0 && !clock.warned) { clock.warned = true; playSound('tenseconds'); }
+    if (side !== me) clock.warned = clock.warned && clock[me] <= 10000;
+    if (clock[side] <= 0) {
+      timeLoss = side === 'w' ? '0-1' : '1-0'; S.play.on = false; saveSettings();
+      playSound('game-end'); toast(tr('Time is up!'), 2200); renderEngineSettings(); scheduleEngine();
+    }
+    renderClocks(); renderStatus();
+  }
+  clock.timer = setInterval(clockTick, 250);
+  function offerDraw() {
+    if (!S.play.on || game.status() || agreedDraw || !game.moves.length) return;
+    playSound('drawoffer');
+    var rec = cacheRec(game.index), eColor = userColorValue() === 0 ? 1 : 0;
+    var engCp = rec && Number.isFinite(rec.white) ? rec.white * (eColor === 0 ? 1 : -1) : null;
+    setTimeout(function () {
+      if (engCp !== null && engCp <= 30 && game.moves.length >= 20) {
+        agreedDraw = true; S.play.on = false; saveSettings(); playSound('game-end');
+        toast(tr('Draw agreed'), 2000); renderEngineSettings(); scheduleEngine(); renderStatus();
+      } else toast(tr('The engine declined the draw'), 2000);
+    }, 700);
+  }
   function playMove(m, soundKind, isFromDrag, dragTilt) {
     var mover = game.pos.turn;
     moveHint = { from: m.from, to: m.to, isFromDrag: !!isFromDrag, tilt: Number(dragTilt) || 0, promo: !!m.promo };
     game.play(m);
-    playSfxList(moveSfxFor(m, mover));
+    var sl = moveSfxFor(m, mover);
+    if (soundKind === 'premove' && sl[0] === 'move-self') sl = ['premove'];
+    playSfxList(sl);
     afterChange();
   }
 
@@ -503,8 +582,10 @@
     if (!$('#promo').hidden) return;
     var sq = sqFromPoint(e.clientX, e.clientY);
     if (sq < 0) return;
+    if (premoveTurn()) { premoveTap(sq); return; }
     if (selected >= 0 && selMoves.some(function (m) { return m.to === sq; })) { tryMove(selected, sq); return; }
     var p = game.pos.board[sq];
+    if (selected >= 0 && sq !== selected && humanTurn() && !(p && C.colorOf(p) === game.pos.turn)) playSound('illegal');
     if (p && C.colorOf(p) === game.pos.turn && humanTurn()) {
       select(sq);
       drag = { sq: sq, x: e.clientX, y: e.clientY, lastX:e.clientX, lastY:e.clientY, lastTime:Date.now(), angle:0, moved: false };
@@ -537,7 +618,7 @@
     if (d.moved) {
       var sq = cancel ? -1 : sqFromPoint(e.clientX, e.clientY);
       if (sq >= 0 && sq !== d.sq && selMoves.some(function (m) { return m.to === sq; })) tryMove(d.sq, sq, true, d.angle);
-      else clearSel();
+      else { if (sq >= 0 && sq !== d.sq) playSound('illegal'); clearSel(); }
     } else renderBoard();
   }
   wrapEl.addEventListener('pointerup', function (e) { endDrag(e, false); });
@@ -604,7 +685,9 @@
   function renderStatus() {
     var st = game.status(), el = $('#status');
     el.className = '';
-    if (st) { el.textContent = st.reason + ' — ' + st.result; el.className = 'over'; }
+    if (agreedDraw && !st) { el.textContent = tr('Draw agreed') + ' — 1/2-1/2'; el.className = 'over'; }
+    else if (timeLoss && !st) { el.textContent = tr('Time is up!') + ' — ' + timeLoss; el.className = 'over'; }
+    else if (st) { el.textContent = st.reason + ' — ' + st.result; el.className = 'over'; }
     else if (eng && eng.cur && eng.cur.type === 'play' && eng.state === 'searching') el.textContent = tr('Engine thinking…');
     else {
       var t = game.pos.turn ? tr('Black to move') : tr('White to move');
@@ -612,6 +695,7 @@
       if (game.pos.inCheck()) { t += tr(' — check!'); el.className = 'check'; }
       el.textContent = t;
     }
+    var bd = $('#bDraw'); if (bd) bd.hidden = !(S.play.on && !st);
     $('#bStart').disabled = $('#bPrev').disabled = game.index === 0;
     $('#bNext').disabled = $('#bEnd').disabled = game.index === game.moves.length;
   }
@@ -1521,7 +1605,7 @@
       var stale = job.moves.length !== game.index || game.index !== game.moves.length;
       if (!stale && mv && mv !== '(none)') {
         var m = game.pos.parseUci(mv);
-        if (m) { playMove(m, 'move-opponent'); return; }
+        if (m) { playMove(m, 'move-opponent'); if (premove) setTimeout(runPremove, 120); return; }
       }
     } else if (job.type === 'analyze') {
       if (an.job === job) an.done = true;
@@ -1650,7 +1734,7 @@
     reviewPlayers = { white: 'White', black: 'Black' };
     an = freshAn();
 
-    selected = -1; selMoves = []; drag = null; promoPending = null;
+    selected = -1; selMoves = []; drag = null; promoPending = null; premove = null; premoveSel = -1; agreedDraw = false; timeLoss = null;
     $('#reviewResults').textContent = '';
     if (eng) { eng.stop(); eng.newGame(); }
     if (S.play.on) S.flip = S.play.color === 'b';
@@ -1729,8 +1813,9 @@
     else toast(tr('The floating window is only available in the Android app'));
   };
   $('#bNew').onclick = function () {
-    if (newGame()) toast(tr('New board: back to the starting position'));
+    if (newGame()) { soundStart(); toast(tr('New board: back to the starting position')); }
   };
+  $('#bDraw').onclick = offerDraw;
   $('#bTakeback').onclick = function () {
     if (!game.moves.length) return;
     game.goto(game.moves.length - 1);
@@ -1741,7 +1826,7 @@
     var type = $('#positionType').value, raw = $('#positionText').value.trim();
     if (!raw) { toast(tr('Paste PGN or FEN text first')); return; }
     try {
-      if (type === 'fen') { if (newGame(raw)) toast(tr('FEN loaded')); }
+      if (type === 'fen') { if (newGame(raw)) { soundStart(); toast(tr('FEN loaded')); } }
       else {
         var imported = importPgnText(raw); game = imported;
         reviewPlayers = { white: imported.headers && imported.headers.White || 'White',
@@ -1866,8 +1951,9 @@
 
     var sP = section(tr('Play against the engine'));
     sP.appendChild(field(tr('Enable'), tr('The engine replies to each of your moves'), mkSwitch(S.play.on, function (v) {
-      S.play.on = v; if (v) { S.flip = S.play.color === 'b'; layoutBoard(); } saveSettings(); renderBoard(); scheduleEngine(); renderEngineSettings();
+      S.play.on = v; if (v) { S.flip = S.play.color === 'b'; layoutBoard(); agreedDraw = false; premove = null; resetClock(); soundStart(); } saveSettings(); renderBoard(); scheduleEngine(); renderEngineSettings();
     })));
+    sP.appendChild(field(tr('Clock'), tr('Plays a warning sound at 10 seconds'), mkSelect([[0, tr('Off')], [1, '1 min'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [15, '15 min']], S.play.clock || 0, function (v) { S.play.clock = Number(v); saveSettings(); resetClock(); })));
     sP.appendChild(field(tr('You play as'), null, mkSelect([['w', tr('White')], ['b', tr('Black')]], S.play.color, function (v) {
       S.play.color = v; S.flip = v === 'b'; saveSettings(); layoutBoard(); renderBoard(); scheduleEngine();
     })));
