@@ -11,6 +11,8 @@
 (function (root) {
   'use strict';
   var ID = {
+ "Players": "Pemain",
+ "Accuracy": "Akurasi",
  "Language: English": "Bahasa: Indonesia",
  "  ·  built-in": "  ·  bawaan",
  " (opponent)": " (lawan)",

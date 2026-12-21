@@ -84,6 +84,7 @@
   }
   ['pointerdown', 'touchstart', 'keydown'].forEach(function (ev) { document.addEventListener(ev, warmSounds, { passive: true }); });
   function playSound(name) {
+    if (window.__sfxLog) window.__sfxLog.push(name);          // hanya dipakai tes otomatis
     if (S.soundEnabled === false) return;
     var c = actx, b = abuf[name];
     if (c && b) {
@@ -473,12 +474,28 @@
     if (e.target === this) { this.hidden = true; promoPending = null; clearSel(); }
   });
 
+  // ---- Efek suara langkah. Prioritas (seperti Chess.com): skakmat/seri > skak > promosi > rokade > tangkap > langkah biasa.
+  // Dipanggil dengan posisi SESUDAH langkah m (game.pos / game.status() saat itu). Mengembalikan daftar nama sfx.
+  function moveSfxFor(m, moverColor) {
+    var chk = game.pos.inCheck();
+    if (game.status()) return chk ? ['move-check', 'game-end'] : ['game-end'];
+    if (chk) return ['move-check'];
+    if (m.promo) return ['promote'];
+    if (m.flags & (C.F_OO | C.F_OOO)) return ['castle'];
+    if (m.flags & (C.F_CAP | C.F_EP)) return ['capture'];
+    // Langkah biasa: saat bermain lawan mesin, langkah mesin berbunyi "move-opponent".
+    if (S.play.on && moverColor !== (S.play.color === 'w' ? 0 : 1)) return ['move-opponent'];
+    return ['move-self'];
+  }
+  function playSfxList(list) {
+    playSound(list[0]);
+    if (list[1]) setTimeout(function () { playSound(list[1]); }, 230);
+  }
   function playMove(m, soundKind, isFromDrag, dragTilt) {
-    var isCap=!!(m.flags&(C.F_CAP|C.F_EP));
-    moveHint={from:m.from,to:m.to,isFromDrag:!!isFromDrag,tilt:Number(dragTilt)||0,promo:!!m.promo};
-    game.play(m);var st=game.status();
-    if(st){if(game.pos.inCheck()){playSound('move-check');setTimeout(function(){playSound('game-end');},230);}else playSound('game-end');}
-    else if(game.pos.inCheck())playSound('move-check');else if(m.promo)playSound('promote');else if(m.flags&C.F_CASTLE)playSound('castle');else if(isCap)playSound('capture');else playSound(soundKind||'move-self');
+    var mover = game.pos.turn;
+    moveHint = { from: m.from, to: m.to, isFromDrag: !!isFromDrag, tilt: Number(dragTilt) || 0, promo: !!m.promo };
+    game.play(m);
+    playSfxList(moveSfxFor(m, mover));
     afterChange();
   }
 
@@ -1070,57 +1087,101 @@
     toast(tr('Analyzed {n} moves', { n: review.rows.length }));
     scheduleEngine();
   }
+  /* ---- Ringkasan permainan bergaya Chess.com Game Review ----
+   * 1) grafik: area putih = peluang menang putih (skala logistik seperti bar evaluasi), titik berwarna = langkah penting,
+   *    garis oranye = posisi yang sedang tampil; ketuk grafik untuk melompat ke posisi itu.
+   * 2) pemain + akurasi, 3) tabel: [label] [jumlah putih] [badge] [jumlah hitam]. */
+  var reportGraph = null;
+  var DOT_COLORS = { brilliant:'#26c2a3', great:'#749bbf', inaccuracy:'#f7c631', mistake:'#ffa459', miss:'#ff7769', blunder:'#fa412d' };
+  function whitePct(cp) {                                   // 0..100 (peluang menang putih)
+    if (Math.abs(cp) >= 20000) return cp > 0 ? 100 : 0;
+    return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+  }
+  function updateGraphCursor() {
+    var g = reportGraph;
+    if (g && g.cursor && g.cursor.isConnected) g.cursor.style.left = (game.index / g.n * 100) + '%';
+  }
+  function buildEvalGraph() {
+    var n = review.scores.length - 1, wrap = h('div', 'eg-wrap');
+    wrap.setAttribute('role', 'img'); wrap.setAttribute('aria-label', tr('Evaluation graph from White’s point of view'));
+    if (n < 1 || review.scores.filter(function (v) { return Number.isFinite(v); }).length < 2) {
+      wrap.classList.add('eg-empty'); wrap.appendChild(h('div', 'eg-note', tr('Not enough data for the evaluation graph yet.'))); return wrap;
+    }
+    var last = 0, ys = review.scores.map(function (v) { if (Number.isFinite(v)) last = v; return 100 - whitePct(last); });
+    var X = function (i) { return (i / n * 1000).toFixed(1); };
+    var d = 'M0,100 L' + ys.map(function (y, i) { return X(i) + ',' + y.toFixed(2); }).join(' L') + ' L1000,100 Z';
+    var svg = svgEl('svg', { viewBox: '0 0 1000 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+    svg.appendChild(svgEl('path', { d: d, class: 'eg-area' }));
+    svg.appendChild(svgEl('polyline', { points: ys.map(function (y, i) { return X(i) + ',' + y.toFixed(2); }).join(' '), class: 'eg-line' }));
+    svg.appendChild(svgEl('line', { x1: 0, y1: 50, x2: 1000, y2: 50, class: 'eg-mid' }));
+    wrap.appendChild(svg);
+    review.rows.forEach(function (r) {
+      var col = DOT_COLORS[r.cls];
+      if (!col || (r.cls === 'brilliant' && S.hideBrilliant) || (r.cls === 'great' && S.hideGreat)) return;
+      var i = r.index + 1;                                   // posisi SESUDAH langkah ini
+      if (i > n) return;
+      var dot = h('i', 'eg-dot');
+      dot.style.left = (i / n * 100) + '%'; dot.style.top = ys[i] + '%'; dot.style.background = col;
+      wrap.appendChild(dot);
+    });
+    var cur = h('i', 'eg-cursor'); wrap.appendChild(cur);
+    reportGraph = { cursor: cur, n: n };
+    wrap.onclick = function (e) {
+      var rc = wrap.getBoundingClientRect();
+      game.goto(Math.round(clamp((e.clientX - rc.left) / rc.width, 0, 1) * n)); afterChange();
+    };
+    return wrap;
+  }
+  function badgeFor(cls) {
+    var b = feedbackNode(cls);
+    if (b) return b;
+    var f = h('span', 'rc-fallback ' + cls, cls.charAt(0).toUpperCase()); return f;
+  }
   function renderReviewReport(box) {
     var report = h('section', 'review-report');
     report.appendChild(h('div', 'report-title', tr('Game summary')));
-    var chart = svgEl('svg', { viewBox:'0 0 600 132', preserveAspectRatio:'none', role:'img', 'aria-label':tr('Evaluation graph from White’s point of view') });
-    chart.appendChild(svgEl('line', { x1:0, y1:66, x2:600, y2:66, class:'chart-mid' }));
-    var vals = review.scores.filter(function(v){ return Number.isFinite(v); });
-    if (vals.length > 1) {
-      var pts = review.scores.map(function(v,i){
-        if (!Number.isFinite(v)) return null;
-        var x = i / Math.max(1, review.scores.length - 1) * 600;
-        var y = 66 - clamp(v, -1000, 1000) / 1000 * 58;
-        return x.toFixed(1)+','+y.toFixed(1);
-      }).filter(Boolean).join(' ');
-      chart.appendChild(svgEl('polyline', { points:pts, class:'chart-line' }));
-      review.scores.forEach(function(v,i){
-        if (!Number.isFinite(v)) return;
-        var x=i/Math.max(1,review.scores.length-1)*600, y=66-clamp(v,-1000,1000)/1000*58;
-        chart.appendChild(svgEl('circle',{cx:x,cy:y,r:3.5,class:'chart-dot'}));
-      });
-    } else report.appendChild(h('div','muted small',tr('Not enough data for the evaluation graph yet.')));
-    report.appendChild(chart);
-    var stats = [{name:tr(reviewPlayers.white),color:0},{name:tr(reviewPlayers.black),color:1}];
-    stats.forEach(function(side){
-      var rows=review.rows.filter(function(r){return game.positionAt(r.index).turn===side.color;});
-      var acc=rows.filter(function(r){return Number.isFinite(r.lossWp);}).map(function(r){return 100*Math.exp(-0.065*r.lossWp);});
-      var avg=acc.length?acc.reduce(function(a,b){return a+b;},0)/acc.length:null;
-      var card=h('div','report-player');
-      card.appendChild(h('div','report-player-name',side.name));
-      card.appendChild(h('div','report-accuracy',avg===null?'—':avg.toFixed(1)));
-      card.appendChild(h('div','muted small',tr('Estimated accuracy')));
-      report.appendChild(card);
+    reportGraph = null;
+    report.appendChild(buildEvalGraph());
+
+    var st = game.status(), res = st && st.result;
+    var sides = [0, 1].map(function (color) {
+      var rows = review.rows.filter(function (r) { return game.positionAt(r.index).turn === color; });
+      var acc = rows.filter(function (r) { return Number.isFinite(r.lossWp); }).map(function (r) { return 100 * Math.exp(-0.065 * r.lossWp); });
+      return { color: color, name: tr(color ? reviewPlayers.black : reviewPlayers.white), rows: rows,
+        avg: acc.length ? acc.reduce(function (a, b) { return a + b; }, 0) / acc.length : null,
+        won: (color === 0 && res === '1-0') || (color === 1 && res === '0-1') };
     });
-    var grid=h('div','report-counts');
-    var labels=[
-      [tr('Brilliant'),'Brilliant'],[tr('Great'),'Great'],[tr('Tricky'),'Tricky'],[tr('Best'),'Best'],
-      [tr('Excellent'),'Excellent'],[tr('Good'),'Good'],[tr('Book'),'Book'],[tr('Inaccuracy'),'Inaccuracy'],
-      [tr('Mistake'),'Mistake'],[tr('Miss'),'Miss'],['Blunder','Blunder'],[tr('Forced'),'Forced']
-    ];
-    var head=h('div','report-count-head');
-    head.appendChild(h('span','',tr('Category'))); head.appendChild(h('span','',tr('White'))); head.appendChild(h('span','',tr('Black'))); grid.appendChild(head);
-    labels.forEach(function(pair){
-      var line=h('div','report-count-row');
-      line.appendChild(h('span','report-count-label',pair[0]));
-      [0,1].forEach(function(side){
-        var count=review.rows.filter(function(r){return r.label===pair[1] && game.positionAt(r.index).turn===side;}).length;
-        line.appendChild(h('strong','report-count-value '+pair[1].toLowerCase(),String(count)));
-      });
-      grid.appendChild(line);
+    var pg = h('div', 'rp-grid');
+    pg.appendChild(h('span', 'rp-cell'));
+    sides.forEach(function (sd) { pg.appendChild(h('span', 'rp-name', sd.name)); });
+    pg.appendChild(h('span', 'rp-label', tr('Players')));
+    sides.forEach(function (sd) {
+      var av = h('span', 'rp-avatar' + (sd.won ? ' won' : ''));
+      av.appendChild(pieceNode(C.P | (sd.color << 3))); pg.appendChild(av);
     });
-    report.appendChild(grid);
+    var al = h('span', 'rp-label', tr('Accuracy')); al.title = tr('Estimated accuracy'); pg.appendChild(al);
+    sides.forEach(function (sd) {
+      pg.appendChild(h('span', 'rp-acc ' + (sd.color ? 'b' : 'w'), sd.avg === null ? '—' : sd.avg.toFixed(1)));
+    });
+    report.appendChild(pg);
+
+    var table = h('div', 'rc-table');
+    var labels = [['Brilliant', tr('Brilliant')], ['Great', tr('Great')], ['Book', tr('Book')], ['Best', tr('Best')],
+      ['Excellent', tr('Excellent')], ['Good', tr('Good')], ['Inaccuracy', tr('Inaccuracy')], ['Mistake', tr('Mistake')],
+      ['Miss', tr('Miss')], ['Blunder', 'Blunder'], ['Tricky', tr('Tricky')], ['Forced', tr('Forced')]];
+    labels.forEach(function (pair) {
+      var cnt = sides.map(function (sd) { return sd.rows.filter(function (r) { return r.label === pair[0]; }).length; });
+      if ((pair[0] === 'Tricky' || pair[0] === 'Forced') && !cnt[0] && !cnt[1]) return;   // tidak ada di tabel Chess.com; tampil bila dipakai
+      var key = pair[0].toLowerCase(), line = h('div', 'rc-row');
+      line.appendChild(h('span', 'rc-label ' + key, pair[1]));
+      line.appendChild(h('strong', 'rc-num ' + key + (cnt[0] ? '' : ' zero'), String(cnt[0])));
+      var ic = h('span', 'rc-icon'); ic.appendChild(badgeFor(key)); line.appendChild(ic);
+      line.appendChild(h('strong', 'rc-num ' + key + (cnt[1] ? '' : ' zero'), String(cnt[1])));
+      table.appendChild(line);
+    });
+    report.appendChild(table);
     box.appendChild(report);
+    updateGraphCursor();
   }
   function renderReview() {
     var box = $('#reviewResults');
@@ -1466,15 +1527,14 @@
   }
   function renderOpening(announce) {
     var el = $('#openingName');
-    if (!el) {
-      el = h('div'); el.id = 'openingName';
-      el.style.cssText = 'margin:6px 12px 0;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.07);font-size:13px;line-height:1.3;display:none';
-      var st = $('#status');
-      if (st && st.parentNode) st.parentNode.insertBefore(el, st.nextSibling);
-    }
+    if (!el) return;
     var o = openingAt(game.index);
-    el.style.display = o ? '' : 'none';
-    el.textContent = o ? o.name : '';
+    el.textContent = '';
+    if (o) {
+      el.appendChild(h('span', 'eco', o.eco));
+      el.appendChild(document.createTextNode(o.name));
+    }
+    el.classList.toggle('has', !!o);
     el.title = o ? 'ECO ' + o.eco : '';
     if (o && announce && o.name !== lastOpeningName) toast(o.name, 3400);
     lastOpeningName = o ? o.name : '';
@@ -1494,7 +1554,7 @@
     renderBoard();
     var rest = function () {
       renderMoves(); renderStatus(); renderLines(); renderArrows();
-      renderOpening(game.index > 0 && game.index === game.moves.length);
+      renderOpening(game.index > 0 && game.index === game.moves.length); updateGraphCursor();
     };
     var animating = boardAnimating();
     // Bila papan sedang beranimasi: gambar daftar/panah satu frame sesudahnya, dan mulai mesin (CPU berat)
@@ -1513,26 +1573,23 @@
 
   /* ----------------------------------------------------------- navigasi */
   function stopAutoplay(){if(autoplayTimer!==null){clearInterval(autoplayTimer);autoplayTimer=null;}autoplay=false;var b=$('#bPlay');if(b){b.textContent='▶';b.title=tr('Autoplay');b.classList.remove('playing');}}
-  function soundForHistoryMove() {
-    if (game.index <= 0) return;
-    var m = game.moves[game.index - 1];
-    if (!m) return;
-    var status = game.status();
-    if (status) {
-      if (game.pos.inCheck()) { playSound('move-check'); setTimeout(function () { playSound('game-end'); }, 230); }
-      else playSound('game-end');
-    } else if (game.pos.inCheck()) playSound('move-check');
-    else if (m.promo) playSound('promote');
-    else if (m.flags & C.F_CASTLE) playSound('castle');
-    else if (m.flags & (C.F_CAP | C.F_EP)) playSound('capture');
-    else playSound('move-self');
+  // Suara untuk langkah ke-game.index (posisi sekarang = sesudah langkah itu).
+  function sfxAtCurrent() {
+    if (game.index <= 0) return null;
+    var h = game.moves[game.index - 1];
+    if (!h) return null;
+    // Riwayat hanya menyimpan {uci, san, fen}; jenis langkah dibaca dari SAN: x = tangkap, O-O = rokade, = = promosi.
+    var m = { promo: /=/.test(h.san) ? 1 : 0, flags: (/^O-O/.test(h.san) ? C.F_OO : 0) | (/x/.test(h.san) ? C.F_CAP : 0) };
+    return moveSfxFor(m, game.index % 2 === 1 ? game.start.turn : 1 - game.start.turn);
   }
+  function soundForHistoryMove() { var l = sfxAtCurrent(); if (l) playSfxList(l); }
   function stepAutoplay(){if(game.index>=game.moves.length){stopAutoplay();return;}game.goto(game.index+1);soundForHistoryMove();afterChange();if(game.index>=game.moves.length)stopAutoplay();}
   function toggleAutoplay(){if(autoplay){stopAutoplay();return;}if(game.index>=game.moves.length)game.goto(0);autoplay=true;var b=$('#bPlay');b.textContent='Ⅱ';b.title=tr('Pause');b.classList.add('playing');afterChange();autoplayTimer=setInterval(stepAutoplay,850);}
   $('#bStart').onclick = function () { stopAutoplay(); game.goto(0); afterChange(); };
-  $('#bPrev').onclick = function () { stopAutoplay(); game.goto(game.index - 1); afterChange(); };
+  // ← memainkan suara langkah yang DIBATALKAN (jenisnya: tangkap, rokade, skak, ...); → memainkan suara langkah yang baru ditampilkan.
+  $('#bPrev').onclick = function () { stopAutoplay(); var l = sfxAtCurrent(); game.goto(game.index - 1); if (l) playSfxList(l); afterChange(); };
   $('#bPlay').onclick = toggleAutoplay;
-  $('#bNext').onclick = function () { stopAutoplay(); game.goto(game.index + 1); afterChange(); };
+  $('#bNext').onclick = function () { stopAutoplay(); var before = game.index; game.goto(game.index + 1); if (game.index !== before) soundForHistoryMove(); afterChange(); };
   $('#bEnd').onclick = function () { stopAutoplay(); game.goto(game.moves.length); afterChange(); };
   $('#bFlip').onclick = function () { S.flip = !S.flip; saveSettings(); layoutBoard(); renderBoard(); renderStatus(); renderLines(); renderArrows(); };
   $('#bSound').onclick = function () { S.soundEnabled = S.soundEnabled === false; saveSettings(); this.textContent = S.soundEnabled ? '🔊' : '🔇'; this.title = S.soundEnabled ? tr('Mute') : tr('Unmute'); if(S.soundEnabled)playSound('move-self'); };
