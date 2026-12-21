@@ -689,17 +689,22 @@
     var sign = turn === 0 ? 1 : -1;
     return sc.type === 'mate' ? (sc.value > 0 ? 30000 : -30000) * sign : sc.value * sign;
   }
+  // Batas waktu per posisi agar HP lambat (~150k n/s) tidak macet di depth 14-16. Pencarian berhenti pada
+  // depth target ATAU batas waktu; depth yang benar-benar tercapai dicatat. Langkah kunci diverifikasi lebih dalam
+  // di latar belakang oleh antrean klasifikasi setelah review selesai.
+  var REVIEW_MIN_OK = 12;
+  function reviewTimeFor(d) { return d <= 12 ? 1500 : d <= 14 ? 2500 : d <= 16 ? 3500 : d <= 18 ? 4500 : d <= 20 ? 6500 : 9000; }
   function reviewJob(index) {
     var pos = game.positionAt(index);
     return { type: 'review', reviewIndex: index, startFen: game.startFen,
-      moves: game.uciMoves(index), pos: pos, go: 'depth ' + review.depth,
+      moves: game.uciMoves(index), pos: pos, go: 'depth ' + review.depth + ' movetime ' + reviewTimeFor(review.depth),
       options: { MultiPV: 2, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
   }
   // Populate review data from cache only when its completed depth meets the requested depth.
   function nextReviewIndex(from) {
     for (var ri = from; ri <= review.moves.length; ri++) {
       var cached = cacheRec(ri), legalCount = game.positionAt(ri).legalMoves().length;
-      if (!cached || !cached.done || cached.depth < review.depth || (legalCount > 1 && cached.second === null)) return ri;
+      if (!cached || !cached.done || cached.depth < Math.min(review.depth, REVIEW_MIN_OK) || (legalCount > 1 && cached.second === null)) return ri;
       review.scores[ri] = cached.white; review.secondScores[ri] = cached.second;
       review.best[ri] = cached.best; review.pv = review.pv || []; review.pv[ri] = (cached.pv || []).slice();
       if (cached.secondMove) { review.secondMoves = review.secondMoves || []; review.secondMoves[ri] = cached.secondMove; }
@@ -834,11 +839,19 @@
   // solid    : evaluasi cukup dalam/diverifikasi. Brilliant & Great HANYA diberikan bila solid;
   //            bila belum, hasilnya sementara "Best" dengan penanda pending (diverifikasi lebih dalam).
   // Hasil: [label, simbol, kelas, pending]
+  var BOOK_MAX_CP = 130;
+  function prevIsBookOrNone(index) {
+    if (index < 1) return true;
+    var pg = gradeFor(index - 1);
+    return !pg || pg.cls === 'book';
+  }
   function gradeMove(before, uci, isBest, bestPv, moverBefore, moverAfter, moverSecond, index, solid) {
     var wB = wpOf(moverBefore), wA = wpOf(moverAfter);
     var loss = isBest ? 0 : Math.max(0, expectedPoints(moverBefore) - expectedPoints(moverAfter)), near = isBest || loss <= 0.02;
     // Opening Classification is independent from engine loss and prior move labels.
-    if (isBookMove(index, uci)) return ['Book', '▤', 'book'];
+    // Book hanya untuk langkah teori yang wajar. Langkah yang membuat posisi menjadi menang/kalah telak
+    // (mis. pengorbanan Nxe5 di Damiano, +2.0) atau mengikuti langkah non-Book dinilai oleh mesin.
+    if (isBookMove(index, uci) && Math.abs(moverAfter) <= BOOK_MAX_CP && prevIsBookOrNone(index)) return ['Book', '▤', 'book'];
     if (before.legalMoves().length === 1) return ['Forced', '↗', 'forced'];
     var wS = (moverSecond === null || moverSecond === undefined) ? null : wpOf(moverSecond);
     var recap = isRecapture(index), pend = false;
@@ -1286,7 +1299,11 @@
         }
       }
       if ((info.multipv || 1) === 1 && info.pv && info.pv.length) review.pv = review.pv || [], review.pv[job.reviewIndex] = info.pv.slice();
-      if (info.depth !== undefined) { review.depthNow = info.depth; renderReview(); }
+      if (info.depth !== undefined) {
+        review.depthNow = info.depth;
+        if ((info.multipv || 1) === 1) { review.depthAt = review.depthAt || []; review.depthAt[job.reviewIndex] = info.depth; }
+        renderReview();
+      }
       return;
     }
     if (job.type === 'cls') {
@@ -1481,7 +1498,7 @@
       (function () {
         var ri = job.reviewIndex, sc = review.scores[ri], pvr = review.pv && review.pv[ri];
         if (Number.isFinite(sc) && pvr && pvr.length) {
-          var d = review.depth || 14, sw = review.secondScores && review.secondScores[ri];
+          var d = Math.min(review.depth || 14, (review.depthAt && review.depthAt[ri]) || review.depth || 14), sw = review.secondScores && review.secondScores[ri];
           cacheMerge(keyAt(ri), { depth: d, best: mv, pv: pvr.slice(0, 12), white: sc,
             second: Number.isFinite(sw) ? sw : null, secondMove: (review.secondMoves && review.secondMoves[ri]) || null, done: true, deep: d >= CLS.DEEP_OK });
         }
