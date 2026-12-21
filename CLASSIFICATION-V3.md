@@ -16,7 +16,7 @@ Classification V3 connects Stockfish 19 analysis evidence to one deterministic m
 The new `classification-v3.js` module is a small, standalone calculation layer:
 
 1. When both before/after records contain valid WDL, Expected Points is `win + 0.5 × draw`, normalized to the mover's perspective.
-2. If either endpoint lacks WDL, both endpoints use the same sigmoid fallback (`k=0.00368)) to avoid mixing two evaluation scales.
+2. If either endpoint lacks WDL, both endpoints use the same sigmoid fallback (`k=0.00368`) to avoid mixing two evaluation scales.
 3. Black's Expected Points is the complement of White's Expected Points.
 4. The resulting EP loss drives the existing quality bands and the existing Brilliant/Great/Tricky/Miss safeguards.
 
