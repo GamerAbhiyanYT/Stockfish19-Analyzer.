@@ -66,7 +66,7 @@ final class NetStore {
         copyAtomically(in, out);
     }
 
-    private static void copyAtomically(InputStream in, File out) throws IOException {
+    private void copyAtomically(InputStream in, File out) throws IOException {
         File tmp = new File(out.getPath() + ".part");
         try (InputStream src = in; FileOutputStream dst = new FileOutputStream(tmp)) {
             byte[] buf = new byte[1 << 16];
