@@ -1033,7 +1033,9 @@
     var newCount = Array.isArray(rec.alternatives) ? rec.alternatives.length : (rec.secondMove ? 2 : 1);
     var oldWdlCount = (old.wdl ? 1 : 0) + (old.alternatives || []).filter(function (x) { return !!x.wdl; }).length;
     var newWdlCount = (rec.wdl ? 1 : 0) + (rec.alternatives || []).filter(function (x) { return !!x.wdl; }).length;
-    var deeper = rec.depth > old.depth || (rec.depth === old.depth && (newCount > oldCount || newWdlCount > oldWdlCount));
+    var wdlChanged = JSON.stringify([old.wdl || null, (old.alternatives || []).map(function (x) { return x.wdl || null; })]) !==
+      JSON.stringify([rec.wdl || null, (rec.alternatives || []).map(function (x) { return x.wdl || null; })]);
+    var deeper = rec.depth > old.depth || (rec.depth === old.depth && (newCount > oldCount || newWdlCount > oldWdlCount || wdlChanged));
     rec.done = !!(rec.done || old.done); rec.deep = !!(rec.deep || old.deep);
     if (deeper || (rec.deep && !old.deep)) { evalCache[key] = rec; if (rec.done) persistEvalCache(); return true; }
     old.done = rec.done; old.deep = rec.deep;
