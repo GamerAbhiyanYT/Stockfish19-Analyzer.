@@ -134,3 +134,18 @@ Penyebab patah-patah pada versi sebelumnya: overlay `position:fixed` dengan klon
   `--bs` dikoreksi (100vw-62px): sebelumnya papan lebih lebar dari ruang yang ada sehingga bar tergencet.
 - Tes: `tools/quick_test.js` (baru). `mock_android.js`: timer pencarian lama tidak lagi mematikan pencarian baru
   (penyebab tes sesekali gagal, bukan bug aplikasi).
+
+
+## Classification V2 — evaluasi MultiPV 1–4
+
+- Live Analysis, antrean klasifikasi, dan Game Review meminta hingga empat kandidat engine (MultiPV 4) ketika Move Classification aktif.
+- Cache menyimpan langkah, skor, PV, dan depth tiap kandidat. Format cache lama yang hanya memiliki PV1/PV2 tetap dapat dibaca; Game Review akan menghitung ulang posisi yang belum memiliki empat kandidat.
+- Klasifikasi mencari langkah yang dimainkan di seluruh kandidat PV1–PV4. Skor langkah diambil dari kandidat yang sama, bukan membandingkan evaluasi sesudah langkah dengan skor kandidat yang tidak cocok.
+- Brilliant tetap mensyaratkan langkah hampir terbaik, pengorbanan nyata/meninggalkan perwira yang valid, posisi tidak sudah menang telak, bukan rekaptur, dan verifikasi depth. PV2–PV4 sekarang dapat menjadi sumber PV pengorbanan bila langkah itu kandidat engine.
+- Great tetap mensyaratkan langkah terbaik yang kritis. Label lain (Best, Excellent, Good, Tricky, Inaccuracy, Mistake, Blunder, Miss, Forced, dan Book) memakai alur klasifikasi yang sama.
+- Ini implementasi heuristik aplikasi yang terinspirasi kategori Game Review, bukan source code internal atau algoritma resmi Chess.com. MultiPV 4 menambah beban CPU dibanding MultiPV 2.
+
+## Validasi Classification V2
+
+- Pemeriksaan sintaks JavaScript menggunakan parser V8 pada berkas app.js — lulus setelah patch.
+- Build Android/GitHub Actions dan uji pada perangkat fisik harus menunggu hasil workflow dan pengujian Redmi/HyperOS.
