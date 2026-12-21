@@ -731,7 +731,7 @@
   function freshAn() { return { job: null, key: '', lines: {}, depth: 0, seldepth: 0, nps: 0, nodes: 0, hashfull: 0, time: 0, done: false }; }
 
   // Analisis per langkah: evaluasi posisi sebelum dan sesudah setiap ply.
-  var review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
+  var review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14, lines: [] };
   var moveGrades = Object.create(null);
 
   /* Klasifikasi langkah memakai CACHE evaluasi per posisi (kunci = 4 kolom pertama FEN).
@@ -750,7 +750,13 @@
     var savedCache = store.get(CACHE_STORE_KEY, {}) || {};
     Object.keys(savedCache).forEach(function (key) {
       var r = savedCache[key];
-      if (r && r.done && Number(r.depth) >= CLS.MIN && r.best && Number.isFinite(r.white) && Array.isArray(r.pv)) evalCache[key] = r;
+      if (r && r.done && Number(r.depth) >= CLS.MIN && r.best && Number.isFinite(r.white) && Array.isArray(r.pv)) {
+        if (!Array.isArray(r.alternatives)) {
+          r.alternatives = [{ move:r.best, white:r.white, pv:(r.pv || []).slice(0,12), depth:r.depth }];
+          if (r.secondMove && Number.isFinite(r.second)) r.alternatives.push({ move:r.secondMove, white:r.second, pv:[], depth:r.depth });
+        }
+        evalCache[key] = r;
+      }
     });
   })();
   function persistEvalCache() {
@@ -760,7 +766,9 @@
       var r = evalCache[keys[i]];
       if (!r || !r.done || !Number.isFinite(r.white) || !r.best) continue;
       saved[keys[i]] = { depth:r.depth, best:r.best, pv:(r.pv || []).slice(0,12), white:r.white,
-        second:r.second, secondMove:r.secondMove, done:true, deep:!!r.deep };
+        second:r.second, secondMove:r.secondMove, alternatives:(r.alternatives || []).slice(0,4).map(function (a) {
+          return { move:a.move, white:a.white, pv:(a.pv || []).slice(0,12), depth:a.depth || r.depth };
+        }), done:true, deep:!!r.deep };
       kept++;
     }
     store.set(CACHE_STORE_KEY, saved);
@@ -782,15 +790,17 @@
     var pos = game.positionAt(index);
     return { type: 'review', reviewIndex: index, startFen: game.startFen,
       moves: game.uciMoves(index), pos: pos, go: 'depth ' + review.depth + ' movetime ' + reviewTimeFor(review.depth),
-      options: { MultiPV: 2, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
+      options: { MultiPV: 4, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
   }
   // Populate review data from cache only when its completed depth meets the requested depth.
   function nextReviewIndex(from) {
     for (var ri = from; ri <= review.moves.length; ri++) {
       var cached = cacheRec(ri), legalCount = game.positionAt(ri).legalMoves().length;
-      if (!cached || !cached.done || cached.depth < Math.min(review.depth, REVIEW_MIN_OK) || (legalCount > 1 && cached.second === null)) return ri;
+      var cachedLines = cached && Array.isArray(cached.alternatives) ? cached.alternatives : [];
+      if (!cached || !cached.done || cached.depth < Math.min(review.depth, REVIEW_MIN_OK) || cachedLines.length < Math.min(4, legalCount)) return ri;
       review.scores[ri] = cached.white; review.secondScores[ri] = cached.second;
       review.best[ri] = cached.best; review.pv = review.pv || []; review.pv[ri] = (cached.pv || []).slice();
+      review.lines[ri] = cachedLines.slice(0,4);
       if (cached.secondMove) { review.secondMoves = review.secondMoves || []; review.secondMoves[ri] = cached.secondMove; }
     }
     return review.moves.length + 1;
@@ -942,8 +952,8 @@
     // Brilliant: langkah terbaik/hampir terbaik dengan pengorbanan nyata yang bertahan di PV,
     // posisi sesudahnya tidak buruk, sebelumnya belum menang telak, dan bukan satu-satunya
     // langkah yang "kebetulan" sama baiknya dengan alternatif.
-    if (near && wB < 85 && wA >= 50 && !recap && (wS === null || Math.abs(wA - wS) < 0.01 || wA - wS >= 4) &&
-        (leavesPiece(before, uci) || (isBest && bestPv && bestPv[0] === uci && !alreadyHanging(before) && isSacrifice(before, bestPv)))) {
+    if (near && wB < 85 && wA >= 50 && !recap && (wS === null || Math.abs(wA - wS) <= 1.0 || wA - wS >= 4) &&
+        (leavesPiece(before, uci) || (bestPv && bestPv[0] === uci && !alreadyHanging(before) && isSacrifice(before, bestPv)))) {
       if (solid) return ['Brilliant', '!!', 'brilliant'];
       pend = true;
     }
@@ -1018,7 +1028,9 @@
     var old = evalCache[key];
     if (!old) { evalCache[key] = rec; if (rec.done) persistEvalCache(); return true; }
     if (old.terminal) return false;
-    var deeper = rec.depth > old.depth || (rec.depth === old.depth && old.second === null && rec.second !== null);
+    var oldCount = Array.isArray(old.alternatives) ? old.alternatives.length : (old.secondMove ? 2 : 1);
+    var newCount = Array.isArray(rec.alternatives) ? rec.alternatives.length : (rec.secondMove ? 2 : 1);
+    var deeper = rec.depth > old.depth || (rec.depth === old.depth && newCount > oldCount);
     rec.done = !!(rec.done || old.done); rec.deep = !!(rec.deep || old.deep);
     if (deeper || (rec.deep && !old.deep)) { evalCache[key] = rec; if (rec.done) persistEvalCache(); return true; }
     old.done = rec.done; old.deep = rec.deep;
@@ -1026,15 +1038,21 @@
     return false;
   }
 
-  // Salin hasil Live Analysis ke cache. Hanya saat baris 1 dan 2 berasal dari depth yang sama.
+  // Salin empat kandidat Live Analysis ke cache hanya bila berasal dari depth yang sebanding.
   function liveToCache(job) {
-    var l1 = an.lines[1], l2 = an.lines[2];
+    var l1 = an.lines[1], legalCount = job.pos.legalMoves().length;
     if (!l1 || !l1.pv.length || l1.depth < CLS.MIN) return false;
-    var multi = !!l2 && l2.depth === l1.depth;
-    if (!multi && job.pos.legalMoves().length > 1) return false;
-    var rec = { depth: l1.depth, best: l1.pv[0], pv: l1.pv.slice(0, 12), white: reviewScore(l1.score, job.pos.turn),
-      second: multi ? reviewScore(l2.score, job.pos.turn) : null, secondMove: multi && l2.pv.length ? l2.pv[0] : null,
-      done: false, deep: false };
+    var expected = Math.min(S.moveClassification ? 4 : 2, legalCount), alternatives = [];
+    for (var li = 1; li <= 4; li++) {
+      var line = an.lines[li];
+      if (line && line.pv && line.pv.length && Math.abs(line.depth - l1.depth) <= 1)
+        alternatives.push({ move:line.pv[0], white:reviewScore(line.score, job.pos.turn), pv:line.pv.slice(0,12), depth:line.depth });
+    }
+    if (alternatives.length < expected) return false;
+    var second = alternatives[1] || null;
+    var rec = { depth:l1.depth, best:l1.pv[0], pv:l1.pv.slice(0,12), white:reviewScore(l1.score, job.pos.turn),
+      second:second ? second.white : null, secondMove:second ? second.move : null, alternatives:alternatives,
+      done:false, deep:false };
     var changed = cacheMerge(job.key, rec);
     if (changed) regradeKey(job.key);
     return changed;
@@ -1043,13 +1061,22 @@
   // Menilai ply ke-i dari dua rekaman cache. Hasil: [label, simbol, kelas, pending] + info.
   function gradeFromRecs(i, a, b) {
     var uci = game.moves[i].uci, before = C.Position.fromFen(fenAt(i));
-    var sg = before.turn === 0 ? 1 : -1, mB = a.white * sg, mA = b.white * sg, mS = a.second === null ? null : a.second * sg;
+    var sg = before.turn === 0 ? 1 : -1, mB = a.white * sg, mA = b.white * sg;
+    var alternatives = Array.isArray(a.alternatives) ? a.alternatives : [{ move:a.best, white:a.white, pv:a.pv || [] }];
+    var candidate = null, mS = null, bestOther = -Infinity;
+    alternatives.forEach(function (line) {
+      if (!line || !Number.isFinite(line.white)) return;
+      if (line.move === uci) candidate = line;
+      else bestOther = Math.max(bestOther, line.white * sg);
+    });
+    if (candidate) mA = candidate.white * sg;
+    if (bestOther > -Infinity) mS = bestOther;
     var isBest = uci === a.best;
-    if (isBest) mA = mB;                                              // satu pencarian yang sama -> konsisten
-    else if (a.secondMove === uci && a.second !== null) mA = mS;      // langkah = baris ke-2 dari pencarian yang sama
-    if (!isBest && expectedPoints(mA) >= expectedPoints(mB) - 0.003) isBest = true;          // setara terbaik (selisih kebisingan)
+    if (isBest) mA = mB;
+    if (!isBest && expectedPoints(mA) >= expectedPoints(mB) - 0.003) isBest = true;
+    var candidatePv = candidate && candidate.pv && candidate.pv.length ? candidate.pv : (isBest ? a.pv : null);
     var solid = isDeepRec(a) && (isDeepRec(b) || isBest);
-    var res = gradeMove(before, uci, isBest, a.pv, mB, mA, mS, i, solid);
+    var res = gradeMove(before, uci, isBest, candidatePv, mB, mA, mS, i, solid);
     // Kesalahan berat dari evaluasi yang belum diverifikasi dalam sering keliru (taktik jauh / mat yang baru
     // terlihat di depth tinggi, atau depth kedua posisi tidak sama). Tampilkan sementara paling berat
     // "Inaccuracy" (pending) sampai kedua posisi diverifikasi; setelah itu label penuh dipakai.
@@ -1061,7 +1088,7 @@
     var a = cacheRec(i), b = cacheRec(i + 1);
     if (!a || !b || !recOk(a) || !recOk(b)) return false;
     var key = moveKeyAt(i, all), old = moveGrades[i];
-    var sig = [a.depth, a.deep ? 1 : 0, a.second === null ? 0 : 1, a.best, b.depth, b.deep ? 1 : 0, b.white].join(',');
+    var sig = [a.depth, a.deep ? 1 : 0, a.best, JSON.stringify((a.alternatives || []).map(function (x) { return [x.move, x.white, x.depth]; })), b.depth, b.deep ? 1 : 0, b.white].join(',');
     if (old && old.key === key && old.sig === sig) return false;     // tidak ada yang berubah
     var g = gradeFromRecs(i, a, b);
     moveGrades[i] = { sig: sig, key: key, index: i, uci: game.moves[i].uci, label: g.res[0], symbol: g.res[1], cls: g.res[2], pending: !!g.res[3], verified: g.solid,
@@ -1147,18 +1174,24 @@
     try { turn = C.Position.fromFen(t.fen).turn; } catch (e) { /* abaikan */ }
     return { type: 'cls', key: t.key, deep: t.deep, startFen: t.fen, moves: [], turn: turn, lines: {},
       go: 'depth ' + (t.deep ? CLS.DEEP : CLS.DEPTH) + ' movetime ' + t.time,
-      options: { MultiPV: 2, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
+      options: { MultiPV: 4, UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
   }
 
   function clsStore(job, completed) {
-    var l1 = job.lines[1], l2 = job.lines[2];
-    var tag = job.key + (job.deep ? 'D' : 'S');
+    var l1 = job.lines[1], tag = job.key + (job.deep ? 'D' : 'S');
     if (completed) clsAttempts[tag] = (clsAttempts[tag] || 0) + 1;
     if (!l1 || !l1.pv.length) return;
     if (!completed && l1.depth < CLS.MIN) return;
-    var multi = !!l2 && l2.pv.length && Math.abs(l2.depth - l1.depth) <= 1;
-    var rec = { depth: l1.depth, best: l1.pv[0], pv: l1.pv.slice(0, 12), white: l1.white,
-      second: multi ? l2.white : null, secondMove: multi ? l2.pv[0] : null, done: !!completed, deep: !!(completed && job.deep) };
+    var alternatives = [];
+    for (var li = 1; li <= 4; li++) {
+      var line = job.lines[li];
+      if (line && line.pv && line.pv.length && Math.abs(line.depth - l1.depth) <= 1)
+        alternatives.push({ move:line.pv[0], white:line.white, pv:line.pv.slice(0,12), depth:line.depth });
+    }
+    var second = alternatives[1] || null;
+    var rec = { depth:l1.depth, best:l1.pv[0], pv:l1.pv.slice(0,12), white:l1.white,
+      second:second ? second.white : null, secondMove:second ? second.move : null, alternatives:alternatives,
+      done:!!completed, deep:!!(completed && job.deep) };
     if (cacheMerge(job.key, rec)) regradeKey(job.key);
   }
 
@@ -1319,7 +1352,7 @@
     if (!engineReady || !game.moves.length) { toast(tr('Play some moves or import a PGN first')); return; }
     if (review.active) { review.active = false; eng.stop(); renderReview(); scheduleEngine(); return; }
     if (clsTimer) { clearTimeout(clsTimer); clsTimer = 0; }
-    review = { active: true, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [],
+    review = { active: true, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], lines: [],
       moves: game.uciMoves(game.moves.length), fen: game.startFen,
       depth: clamp(Number(S.reviewDepth) || 18, 8, 30) };
     review.index = nextReviewIndex(0);
@@ -1377,11 +1410,15 @@
     if (job.cancelled) return;
     if (job.type === 'review') {
       if (info.score && !info.score.bound) {
-        var reviewMpv = info.multipv || 1;
-        if (reviewMpv === 1) review.scores[job.reviewIndex] = reviewScore(info.score, job.pos.turn);
+        var reviewMpv = info.multipv || 1, reviewWhite = reviewScore(info.score, job.pos.turn);
+        if (reviewMpv === 1) review.scores[job.reviewIndex] = reviewWhite;
         else if (reviewMpv === 2) {
-          review.secondScores = review.secondScores || []; review.secondScores[job.reviewIndex] = reviewScore(info.score, job.pos.turn);
+          review.secondScores = review.secondScores || []; review.secondScores[job.reviewIndex] = reviewWhite;
           review.secondMoves = review.secondMoves || []; if (info.pv && info.pv.length) review.secondMoves[job.reviewIndex] = info.pv[0];
+        }
+        if (info.pv && info.pv.length && reviewMpv <= 4) {
+          review.lines[job.reviewIndex] = review.lines[job.reviewIndex] || [];
+          review.lines[job.reviewIndex][reviewMpv - 1] = { move:info.pv[0], white:reviewWhite, pv:info.pv.slice(0,12), depth:info.depth };
         }
       }
       if ((info.multipv || 1) === 1 && info.pv && info.pv.length) review.pv = review.pv || [], review.pv[job.reviewIndex] = info.pv.slice();
@@ -1523,7 +1560,7 @@
     var j = jobBase('analyze');
     j.key = keyAt(game.index);
     j.go = goString(S.limitMode, S.limitDepth, S.limitTime);
-    j.options = { MultiPV: Math.max(S.multipv, S.moveClassification ? 2 : 1, S.arrowMode === 'alternative' ? 2 : 1), UCI_LimitStrength: 'false', 'Skill Level': 20 };
+    j.options = { MultiPV: Math.max(S.multipv, S.moveClassification ? 4 : 1, S.arrowMode === 'alternative' ? 2 : 1), UCI_LimitStrength: 'false', 'Skill Level': 20 };
     return j;
   }
 
@@ -1584,9 +1621,14 @@
       (function () {
         var ri = job.reviewIndex, sc = review.scores[ri], pvr = review.pv && review.pv[ri];
         if (Number.isFinite(sc) && pvr && pvr.length) {
-          var d = Math.min(review.depth || 14, (review.depthAt && review.depthAt[ri]) || review.depth || 14), sw = review.secondScores && review.secondScores[ri];
-          cacheMerge(keyAt(ri), { depth: d, best: mv, pv: pvr.slice(0, 12), white: sc,
-            second: Number.isFinite(sw) ? sw : null, secondMove: (review.secondMoves && review.secondMoves[ri]) || null, done: true, deep: d >= CLS.DEEP_OK });
+          var lines = review.lines && review.lines[ri] || [], d = Math.min(review.depth || 14, (review.depthAt && review.depthAt[ri]) || review.depth || 14);
+          var alternatives = lines.filter(function (x) { return x && x.move && Number.isFinite(x.white) && Math.abs((x.depth || d) - d) <= 1; }).slice(0,4);
+          if (!alternatives.length) alternatives = [{ move:mv, white:sc, pv:pvr.slice(0,12), depth:d }];
+          alternatives[0] = { move:mv, white:sc, pv:pvr.slice(0,12), depth:d };
+          var secondLine = alternatives[1] || null;
+          cacheMerge(keyAt(ri), { depth:d, best:mv, pv:pvr.slice(0,12), white:sc,
+            second:secondLine ? secondLine.white : null, secondMove:secondLine ? secondLine.move : null, alternatives:alternatives,
+            done:true, deep:d >= CLS.DEEP_OK });
         }
       })();
       review.index = job.reviewIndex + 1;
@@ -1647,7 +1689,7 @@
   function afterChange() {
     if (review.active) { review.active = false; if (eng) eng.stop(); }
     if (review.done && (review.fen !== game.startFen || review.moves.join(' ') !== game.uciMoves(game.moves.length).join(' '))) {
-      review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
+      review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14, lines: [] };
     }
     selected = -1; selMoves = [];
     saveGame();
