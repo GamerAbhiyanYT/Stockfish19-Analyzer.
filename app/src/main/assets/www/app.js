@@ -1772,7 +1772,7 @@
     moveGrades = Object.create(null); evalCache = Object.create(null); clsAttempts = Object.create(null); termChecked = Object.create(null);
     lastOpeningName = '';
     if (clsTimer) { clearTimeout(clsTimer); clsTimer = 0; }
-    review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 };
+    review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 , lines: [] };
     reviewPlayers = { white: 'White', black: 'Black' };
     an = freshAn();
 
@@ -1874,7 +1874,7 @@
         reviewPlayers = { white: imported.headers && imported.headers.White || 'White',
           black: imported.headers && imported.headers.Black || 'Black' };
         game.goto(game.moves.length);
-        review = { active:false, done:false, index:0, scores:[], best:[], rows:[], moves:[], fen:'', depth:14 };
+        review = { active:false, done:false, index:0, scores:[], best:[], rows:[], moves:[], fen:'', depth:14 , lines:[] };
         if (eng) { eng.stop(); eng.newGame(); } afterChange();
         toast(tr('PGN loaded · {n} moves', { n: game.moves.length }));
       }
