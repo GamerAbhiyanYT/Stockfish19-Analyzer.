@@ -19,8 +19,14 @@ const check = (n, c) => { console.log((c ? 'OK   ' : 'GAGAL') + ' ' + n); if (!c
     return r.slice(0, 1).concat(r[3]);
   }, a);
 
+  // Book: teori wajar tetap Book, tetapi langkah yang membuat posisi menang telak (Nxe5 di Damiano) dinilai mesin
+  const dam = ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5'];
+  let r = await lab({ moves: dam.slice(0, 4), best: 'b8c6', mB: 30, mA: 30, mS: 10 });
+  check('2...Nc6 imbang tetap Book (' + r[0] + ')', r[0] === 'Book');
+  r = await lab({ moves: dam, best: 'f1b5', mB: 30, mA: 200, mS: -50 });
+  check('3.Bb5 menang telak (+2.0) bukan Book (' + r[0] + ')', r[0] !== 'Book');
   // Rumus: kehilangan kecil di posisi menang tidak jadi blunder (batas keparahan)
-  let r = await lab({ moves: ['a2a3'], best: 'e2e4', mB: 900, mA: 450, mS: null });       // +9 -> +4.5 (masih menang jelas)
+  r = await lab({ moves: ['a2a3'], best: 'e2e4', mB: 900, mA: 450, mS: null });       // +9 -> +4.5 (masih menang jelas)
   check('menang telak -> masih menang: bukan Blunder (' + r[0] + ')', r[0] !== 'Blunder' && r[0] !== 'Mistake');
   r = await lab({ moves: ['a2a3'], best: 'e2e4', mB: 50, mA: -350 });
   check('+0.5 -> -3.5 = Blunder (' + r[0] + ')', r[0] === 'Blunder');
