@@ -390,3 +390,15 @@ html.float .qt-btn { min-height: 52px; }
 #openingName { height:24px; line-height:24px; padding:0 4px; margin:0 0 2px; font-size:13px; font-weight:600; color:#cfe6d8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:center; }
 #openingName .eco { display:inline-block; margin-right:7px; padding:0 6px; line-height:17px; border-radius:5px; background:rgba(255,255,255,.12); color:#a8c7b5; font-size:11px; font-weight:700; vertical-align:1px; }
 html.float #openingName { height:20px; line-height:20px; font-size:12px; }
+
+/* Tampilan lama (kartu hijau) + prinsip baru: grafik evaluasi & tabel klasifikasi berurutan */
+.review-report { background:linear-gradient(145deg,#26382d,#1d2a25); border:1px solid #3a5945; border-radius:14px; padding:12px; margin:10px 0 14px; }
+.eg-wrap { background:rgba(10,15,12,.42); }
+.eg-area { fill:rgba(233,240,230,.85); }
+.report-players { display:flex; gap:10px; margin:10px 0 8px; }
+.report-players .report-player { display:flex; flex:1 1 0; width:auto; margin:0; }
+.rc-table { padding:0; }
+.rc-row { border-top:1px solid rgba(255,255,255,.1); }
+.rc-head { min-height:28px; border-top:0; }
+.rc-head .rc-label, .rc-head .rc-num { font-size:11px; font-weight:700; color:#c5d0c6; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rc-head .rc-num { padding:0 2px; }

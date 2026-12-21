@@ -76,6 +76,7 @@
  "Engine thinks": "Mesin berpikir",
  "Enter a move (SAN or UCI)": "Masukkan langkah (SAN atau UCI)",
  "Estimated accuracy": "Akurasi estimasi",
+ "Move classification": "Klasifikasi langkah",
  "Evaluation bar (bottom side = you). The number is the advantage in pawns: +1.5 = you are ahead by 1.5 pawns, −1.5 = the opponent is ahead by 1.5 pawns, M3 = checkmate in 3 moves.": "Bar evaluasi (sisi bawah = Anda). Angka = keunggulan dalam nilai pion: +1.5 = Anda unggul 1,5 pion, −1.5 = lawan unggul 1,5 pion, M3 = skakmat dalam 3 langkah.",
  "Evaluation graph from White’s point of view": "Grafik evaluasi dari sudut pandang putih",
  "Example: e4, Nf3, e2e4": "Contoh: e4, Nf3, e2e4",

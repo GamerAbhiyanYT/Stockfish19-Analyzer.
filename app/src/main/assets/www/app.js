@@ -1164,27 +1164,29 @@
         avg: acc.length ? acc.reduce(function (a, b) { return a + b; }, 0) / acc.length : null,
         won: (color === 0 && res === '1-0') || (color === 1 && res === '0-1') };
     });
-    var pg = h('div', 'rp-grid');
-    pg.appendChild(h('span', 'rp-cell'));
-    sides.forEach(function (sd) { pg.appendChild(h('span', 'rp-name', sd.name)); });
-    pg.appendChild(h('span', 'rp-label', tr('Players')));
+    var pcs = h('div', 'report-players');
     sides.forEach(function (sd) {
-      var av = h('span', 'rp-avatar' + (sd.won ? ' won' : ''));
-      av.appendChild(pieceNode(C.P | (sd.color << 3))); pg.appendChild(av);
+      var card = h('div', 'report-player');
+      card.appendChild(h('div', 'report-player-name', sd.name));
+      card.appendChild(h('div', 'report-accuracy', sd.avg === null ? '—' : sd.avg.toFixed(1)));
+      card.appendChild(h('div', 'muted small', tr('Estimated accuracy')));
+      pcs.appendChild(card);
     });
-    var al = h('span', 'rp-label', tr('Accuracy')); al.title = tr('Estimated accuracy'); pg.appendChild(al);
-    sides.forEach(function (sd) {
-      pg.appendChild(h('span', 'rp-acc ' + (sd.color ? 'b' : 'w'), sd.avg === null ? '—' : sd.avg.toFixed(1)));
-    });
-    report.appendChild(pg);
+    report.appendChild(pcs);
 
     var table = h('div', 'rc-table');
-    var labels = [['Brilliant', tr('Brilliant')], ['Great', tr('Great')], ['Book', tr('Book')], ['Best', tr('Best')],
-      ['Excellent', tr('Excellent')], ['Good', tr('Good')], ['Inaccuracy', tr('Inaccuracy')], ['Mistake', tr('Mistake')],
-      ['Miss', tr('Miss')], ['Blunder', 'Blunder'], ['Tricky', tr('Tricky')], ['Forced', tr('Forced')]];
+    var head = h('div', 'rc-row rc-head');
+    head.appendChild(h('span', 'rc-label', tr('Move classification')));
+    head.appendChild(h('span', 'rc-num', sides[0].name)); head.appendChild(h('span', 'rc-icon'));
+    head.appendChild(h('span', 'rc-num', sides[1].name));
+    table.appendChild(head);
+    // Urutan tetap: Brilliant, Great, Tricky, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder (+Forced bila ada)
+    var labels = [['Brilliant', tr('Brilliant')], ['Great', tr('Great')], ['Tricky', tr('Tricky')], ['Best', tr('Best')],
+      ['Excellent', tr('Excellent')], ['Good', tr('Good')], ['Book', tr('Book')], ['Inaccuracy', tr('Inaccuracy')],
+      ['Mistake', tr('Mistake')], ['Miss', tr('Miss')], ['Blunder', tr('Blunder')], ['Forced', tr('Forced')]];
     labels.forEach(function (pair) {
       var cnt = sides.map(function (sd) { return sd.rows.filter(function (r) { return r.label === pair[0]; }).length; });
-      if ((pair[0] === 'Tricky' || pair[0] === 'Forced') && !cnt[0] && !cnt[1]) return;   // tidak ada di tabel Chess.com; tampil bila dipakai
+      if (pair[0] === 'Forced' && !cnt[0] && !cnt[1]) return;
       var key = pair[0].toLowerCase(), line = h('div', 'rc-row');
       line.appendChild(h('span', 'rc-label ' + key, pair[1]));
       line.appendChild(h('strong', 'rc-num ' + key + (cnt[0] ? '' : ' zero'), String(cnt[0])));
@@ -1211,7 +1213,7 @@
     review.rows.forEach(function (r) { counts[r.label] = (counts[r.label] || 0) + 1; });
     renderReviewReport(box);
     var summary = h('div', 'review-summary');
-    ['Brilliant','Great','Best','Excellent','Good','Book','Forced','Tricky','Inaccuracy','Miss','Mistake','Blunder'].forEach(function (name) {
+    ['Brilliant','Great','Tricky','Best','Excellent','Good','Book','Forced','Inaccuracy','Mistake','Miss','Blunder'].forEach(function (name) {
       if ((name === 'Brilliant' && S.hideBrilliant) || (name === 'Great' && S.hideGreat) || (name === 'Book' && S.hideBook)) return;
       if (counts[name]) summary.appendChild(h('span', 'review-pill ' + name.toLowerCase(), name + ' ' + counts[name]));
     });
