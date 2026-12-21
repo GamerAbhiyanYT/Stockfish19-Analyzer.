@@ -1082,7 +1082,7 @@
     // WDL dan skor CP disatukan pada perspektif pemain yang melangkah. Bila WDL tidak
     // tersedia, V3 memakai sigmoid ChessLens-style yang konsisten untuk before/after.
     var metrics = window.ClassificationV3.measure(a, candidate || b, sg);
-    metrics.second = bestOtherLine ? window.ClassificationV3.expectedPointsFor(bestOtherLine, sg) : null;
+    metrics.second = bestOtherLine ? window.ClassificationV3.expectedPointsFor(bestOtherLine, sg, !!(a.wdl && bestOtherLine.wdl)) : null;
     if (isBest) metrics.after = metrics.before;
     var res = gradeMove(before, uci, isBest, candidatePv, mB, mA, mS, i, solid, metrics);
     // Kesalahan berat dari evaluasi yang belum diverifikasi dalam sering keliru (taktik jauh / mat yang baru
@@ -1091,7 +1091,7 @@
     if (!solid && (res[2] === 'mistake' || res[2] === 'blunder' || res[2] === 'miss')) res = ['Inaccuracy', '?!', 'inaccuracy', true];
     return { res: res, solid: solid, lossCp: isBest ? 0 : Math.max(0, mB - mA), lossWp: isBest ? 0 : Math.max(0, metrics.before - metrics.after) * 100,
       evidence: { epBefore:metrics.before, epAfter:metrics.after, epLoss:Math.max(0, metrics.before - metrics.after), candidateRank:rank,
-        candidateGapCp:bestOther > -Infinity ? Math.max(0, mB - bestOther) : null, depth:Math.min(a.depth || 0, b.depth || 0), usedNativeWdl:!!(a.wdl && (candidate || b).wdl) } };
+        candidateGapCp:bestOther > -Infinity ? Math.max(0, mB - bestOther) : null, depth:Math.min(a.depth || 0, b.depth || 0), usedNativeWdl:!!metrics.usedWdl } };
   }
 
   function regradePly(i, all) {
