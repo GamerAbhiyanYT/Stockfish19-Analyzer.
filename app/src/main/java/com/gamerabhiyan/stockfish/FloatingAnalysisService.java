@@ -356,7 +356,7 @@ public class FloatingAnalysisService extends Service {
             new Thread(FloatingAnalysisService.this::bootEngine, "float-engine-boot").start();
         }
 
-        @JavascriptInterface public void send(String cmd) { EngineBridge.send(cmd); }
+        @JavascriptInterface public boolean send(String cmd) { return EngineBridge.send(cmd); }
 
         // Jendela float punya permainan sendiri; bila kunci belum ada, pakai nilai aplikasi utama
         // (jadi tampilan, suara, dan setelan mesin langsung sama).
