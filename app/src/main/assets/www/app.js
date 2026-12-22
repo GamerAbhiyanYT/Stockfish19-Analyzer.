@@ -952,7 +952,7 @@
     // posisi sesudahnya tidak buruk, sebelumnya belum menang telak, dan bukan satu-satunya
     // langkah yang "kebetulan" sama baiknya dengan alternatif.
     var pvAudit = bestPv && window.ClassificationV4 ? window.ClassificationV4.auditPv(before, uci, bestPv) : null;
-    var provenSacrifice = !alreadyHanging(before) && (leavesPiece(before, uci) || (pvAudit && pvAudit.valid && pvAudit.sacrifice));
+    var provenSacrifice = !alreadyHanging(before) && !!(pvAudit && pvAudit.valid && pvAudit.sacrifice);
     // Brilliant needs near-zero EP loss and a multi-ply-backed sacrifice, not merely
     // a hanging piece or a two-ply material swing.
     if (near && loss <= 0.02 && wB < 85 && wA >= 50 && !recap && (wS === null || Math.abs(wA - wS) <= 1.0 || wA - wS >= 4) &&
