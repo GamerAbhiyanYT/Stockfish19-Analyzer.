@@ -39,7 +39,9 @@
   }
   // Use one evaluation family for both endpoints; never mix WDL and CP sigmoid.
   function measure(before, after, sideSign) {
-    var useWdl = hasWdl(before) && hasWdl(after);
+    // WDL Stockfish = peluang antar-engine (+1.00 sudah ~0.75) sehingga terlalu curam untuk
+    // ambang klasifikasi gaya chess.com. WDL hanya untuk tampilan; label memakai kurva CP.
+    var useWdl = false;
     var beforeEp = expectedPointsFor(before, sideSign, useWdl);
     var afterEp = expectedPointsFor(after, sideSign, useWdl);
     return { before:beforeEp, after:afterEp,

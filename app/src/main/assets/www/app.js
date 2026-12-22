@@ -745,11 +745,11 @@
    * - Evaluasi "sebelum" suatu langkah = evaluasi "sesudah" langkah sebelumnya (posisi yang sama),
    *   sehingga tidak ada dua pencarian berbeda yang saling bertabrakan noise-nya. */
   // Higher verification depths reduce shallow-search mislabels; no silent depth reduction.
-  var CLS = { DEPTH: 12, MIN: 10, LIVE_READY: 10, DEEP: 14, DEEP_OK: 12, TIME_NEW: 5000, TIME_OLD: 4000, TIME_DEEP: 12000, SLICE: 1000 };
+  var CLS = { DEPTH: 14, MIN: 10, LIVE_READY: 10, DEEP: 18, DEEP_OK: 18, TIME_NEW: 5000, TIME_OLD: 4000, TIME_DEEP: 12000, SLICE: 1000 };
   var evalCache = Object.create(null), clsAttempts = Object.create(null), termChecked = Object.create(null);
   var lastClsEnd = 0, clsTimer = 0;
   // Persist only completed Stockfish results; cap storage to keep Android preferences bounded.
-  var CACHE_STORE_KEY = 'sf19.analysis-cache.v2', CACHE_LIMIT = 320;
+  var CACHE_STORE_KEY = 'sf19.analysis-cache.v3', CACHE_LIMIT = 320;
   (function loadPersistentCache() {
     var savedCache = store.get(CACHE_STORE_KEY, {}) || {};
     Object.keys(savedCache).forEach(function (key) {
@@ -920,7 +920,20 @@
     });
     // Multi-ply poisoned-piece / intermediate-threat detection. The PV must show
     // a forcing continuation after the opponent's best reply, not just a visual threat.
-    return mate || targets >= 2 || (window.ClassificationV4 && window.ClassificationV4.multiPlyThreat(before, uci, arguments.length > 2 ? arguments[2] : []));
+    return mate || targets >= 2;
+  }
+  // "Sulit dihadapi" menurut mesin: lawan hanya punya SATU balasan bagus, dan balasan itu bukan
+  // sekadar merebut kembali bidak yang baru jalan. null = data MultiPV belum cukup.
+  function onlyGoodReply(before, uci, rec) {
+    var lines = rec && rec.alternatives;
+    if (!lines || lines.length < 2) return null;
+    var p = before.clone(), m = p.parseUci(uci);
+    if (!m) return null;
+    p.make(m);
+    if (p.legalMoves().length < 3) return false;
+    var sg = p.turn === 0 ? 1 : -1, reply = p.parseUci(lines[0].move);
+    if (!reply || (reply.to === m.to && p.board[reply.to])) return false;
+    return expectedPoints(lines[0].white * sg) - expectedPoints(lines[1].white * sg) >= 0.12;
   }
   function zone(w) { return w < 35 ? 0 : w > 65 ? 2 : 1; }
   // Langkah ini merebut kembali bidak yang baru saja memakan (rekaptur sederhana)?
@@ -959,7 +972,7 @@
     var provenSacrifice = !alreadyHanging(before) && !!(pvAudit && pvAudit.valid && pvAudit.sacrifice);
     // Brilliant needs near-zero EP loss and a multi-ply-backed sacrifice, not merely
     // a hanging piece or a two-ply material swing.
-    if (near && loss <= 0.02 && wB < 85 && wA >= 50 && !recap && (wS === null || Math.abs(wA - wS) <= 1.0 || wA - wS >= 4) &&
+    if (near && loss <= 0.02 && wB < 85 && wA >= 50 && !recap && (wS === null || wA - wS >= 4) &&
         provenSacrifice) {
       if (solid) return ['Brilliant', '!!', 'brilliant'];
       pend = true;
@@ -979,7 +992,8 @@
       var pg = index > 0 ? gradeFor(index - 1) : null;
       if (pg && (pg.cls === 'mistake' || pg.cls === 'blunder') && wB >= 65 && wA <= 65 && loss > 0.05)
         out = ['Miss', '×', 'miss'];
-      else if (loss > 0.02 && loss <= 0.10 && makesThreat(before, uci, bestPv)) out = ['Tricky', '?!', 'tricky'];
+      else if (loss > 0.02 && loss <= 0.10 && epAfter >= 0.30 &&
+          (epMetrics && epMetrics.onlyReply != null ? epMetrics.onlyReply : makesThreat(before, uci))) out = ['Tricky', '!?', 'tricky'];
       else if (loss <= 0.02) out = ['Excellent', '✓', 'excellent'];
       else if (loss <= 0.05) out = ['Good', '✓', 'good'];
       else {
@@ -1041,6 +1055,7 @@
     var wdlChanged = JSON.stringify([old.wdl || null, (old.alternatives || []).map(function (x) { return x.wdl || null; })]) !==
       JSON.stringify([rec.wdl || null, (rec.alternatives || []).map(function (x) { return x.wdl || null; })]);
     var deeper = rec.depth > old.depth || (rec.depth === old.depth && (newCount > oldCount || newWdlCount > oldWdlCount || wdlChanged));
+    if (!rec.playedCandidate && old.playedCandidate) rec.playedCandidate = old.playedCandidate;
     rec.done = !!(rec.done || old.done); rec.deep = !!(rec.deep || old.deep);
     if (deeper || (rec.deep && !old.deep)) { evalCache[key] = rec; if (rec.done) persistEvalCache(); return true; }
     old.done = rec.done; old.deep = rec.deep;
@@ -1076,7 +1091,7 @@
     var candidate = null, bestOtherLine = null, mS = null, bestOther = -Infinity, rank = null;
     alternatives.forEach(function (line, lineIndex) {
       if (!line || !Number.isFinite(line.white)) return;
-      if (line.move === uci) { candidate = line; rank = lineIndex + 1; }
+      if (line.move === uci) { if (!candidate) { candidate = line; rank = lineIndex + 1; } }
       else if (line.white * sg > bestOther) { bestOther = line.white * sg; bestOtherLine = line; }
     });
     if (!candidate && a.playedCandidate && a.playedCandidate.move === uci) candidate = a.playedCandidate;
@@ -1084,7 +1099,7 @@
     if (bestOther > -Infinity) mS = bestOther;
     var isBest = uci === a.best;
     if (isBest) mA = mB;
-    if (!isBest && expectedPoints(mA) >= expectedPoints(mB) - 0.003) isBest = true;
+    if (!isBest && candidate && expectedPoints(mA) >= expectedPoints(mB) - 0.003) isBest = true;
     var candidatePv = candidate && candidate.pv && candidate.pv.length ? candidate.pv : (isBest ? a.pv : null);
     var solid = isDeepRec(a) && (isDeepRec(b) || isBest);
     // WDL dan skor CP disatukan pada perspektif pemain yang melangkah. Bila WDL tidak
@@ -1092,6 +1107,7 @@
     var metrics = window.ClassificationV3.measure(a, candidate || b, sg);
     metrics.second = bestOtherLine ? window.ClassificationV3.expectedPointsFor(bestOtherLine, sg, !!(a.wdl && bestOtherLine.wdl)) : null;
     if (isBest) metrics.after = metrics.before;
+    metrics.onlyReply = onlyGoodReply(before, uci, b);
     var res = gradeMove(before, uci, isBest, candidatePv, mB, mA, mS, i, solid, metrics);
     // Kesalahan berat dari evaluasi yang belum diverifikasi dalam sering keliru (taktik jauh / mat yang baru
     // terlihat di depth tinggi, atau depth kedua posisi tidak sama). Tampilkan sementara paling berat
@@ -1106,7 +1122,8 @@
     var a = cacheRec(i), b = cacheRec(i + 1);
     if (!a || !b || !recOk(a) || !recOk(b)) return false;
     var key = moveKeyAt(i, all), old = moveGrades[i];
-    var sig = [a.depth, a.deep ? 1 : 0, a.best, JSON.stringify((a.alternatives || []).map(function (x) { return [x.move, x.white, x.wdl, x.depth]; })), JSON.stringify(a.playedCandidate || null), a.wdl, b.depth, b.deep ? 1 : 0, b.white, b.wdl].join(',');
+    var sig = [a.depth, a.deep ? 1 : 0, a.best, JSON.stringify((a.alternatives || []).map(function (x) { return [x.move, x.white, x.wdl, x.depth]; })), JSON.stringify(a.playedCandidate || null), a.wdl, b.depth, b.deep ? 1 : 0, b.white, b.wdl,
+      JSON.stringify((b.alternatives || []).map(function (x) { return [x.move, x.white]; }))].join(',');
     if (old && old.key === key && old.sig === sig) return false;     // tidak ada yang berubah
     var g = gradeFromRecs(i, a, b);
     moveGrades[i] = { sig: sig, key: key, index: i, uci: game.moves[i].uci, label: g.res[0], symbol: g.res[1], cls: g.res[2], pending: !!g.res[3], verified: g.solid,
@@ -1136,7 +1153,7 @@
   function clsWanted() { return !!eng && engineReady && !review.active && !paused && (S.moveClassification !== false || S.arrowMode === 'alternative'); }
 
   function mkClsTask(n, deep) {
-    return { key: keyAt(n), fen: fenAt(n), deep: deep, candidateUci: arguments.length > 2 ? arguments[2] : null, time: Math.round((deep ? CLS.TIME_DEEP : (n >= game.index - 1 ? CLS.TIME_NEW : CLS.TIME_OLD)) * (1 + 1.5 * (clsAttempts[keyAt(n) + (deep ? 'D' : 'S')] || 0))) };
+    return { key: keyAt(n), fen: fenAt(n), moves: game.uciMoves(n), deep: deep, candidateUci: arguments.length > 2 ? arguments[2] : null, time: Math.round((deep ? CLS.TIME_DEEP : (n >= game.index - 1 ? CLS.TIME_NEW : CLS.TIME_OLD)) * (1 + 1.5 * (clsAttempts[keyAt(n) + (deep ? 'D' : 'S')] || 0))) };
   }
   // Posisi berikutnya yang butuh pencarian. Terbaru dulu; verifikasi dalam hanya untuk kandidat penting.
   function nextClsTask() {
@@ -1159,9 +1176,10 @@
       var baseRec = cacheRec(i), played = game.moves[i].uci;
       if (!baseRec || baseRec.terminal) continue;
       var inWindow = (baseRec.alternatives || []).some(function (x) { return x.move === played; });
-      if (inWindow || (baseRec.playedCandidate && baseRec.playedCandidate.move === played && baseRec.playedCandidate.depth >= CLS.MIN)) continue;
-      var ptag = keyAt(i) + 'P' + played;
-      if ((clsAttempts[ptag] || 0) < 2) return mkClsTask(i, false, played);
+      if (inWindow || (baseRec.playedCandidate && baseRec.playedCandidate.move === played &&
+        baseRec.playedCandidate.depth >= Math.max(CLS.MIN, Math.min(baseRec.depth, CLS.DEEP) - 2))) continue;
+      var ptag = keyAt(i) + 'P' + played + (baseRec.deep ? 'D' : '');
+      if ((clsAttempts[ptag] || 0) < 2) return mkClsTask(i, !!baseRec.deep, played);
     }
     var dt = deepTargets();
     return dt.length ? mkClsTask(dt[0], true) : null;
@@ -1200,13 +1218,13 @@
   function makeClsJob(t) {
     var turn = 0;
     try { turn = C.Position.fromFen(t.fen).turn; } catch (e) { /* abaikan */ }
-    return { type: 'cls', key: t.key, deep: t.deep, candidateUci: t.candidateUci || null, startFen: t.fen, moves: [], turn: turn, lines: {},
-      go: (t.candidateUci ? 'searchmoves ' + t.candidateUci + ' ' : '') + 'depth ' + (t.deep ? CLS.DEEP : CLS.DEPTH) + ' movetime ' + t.time,
+    return { type: 'cls', key: t.key, deep: t.deep, candidateUci: t.candidateUci || null, startFen: game.startFen, moves: t.moves, turn: turn, lines: {},
+      go: 'depth ' + (t.deep ? CLS.DEEP : CLS.DEPTH) + ' movetime ' + t.time + (t.candidateUci ? ' searchmoves ' + t.candidateUci : ''),  // searchmoves HARUS terakhir
       options: { MultiPV: t.candidateUci ? 1 : 4, UCI_ShowWDL: 'true', UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
   }
 
   function clsStore(job, completed) {
-    var l1 = job.lines[1], tag = job.candidateUci ? job.key + 'P' + job.candidateUci : job.key + (job.deep ? 'D' : 'S');
+    var l1 = job.lines[1], tag = job.candidateUci ? job.key + 'P' + job.candidateUci + (job.deep ? 'D' : '') : job.key + (job.deep ? 'D' : 'S');
     if (completed) clsAttempts[tag] = (clsAttempts[tag] || 0) + 1;
     if (!l1 || !l1.pv.length) return;
     if (!completed && l1.depth < CLS.MIN) return;
@@ -1260,7 +1278,7 @@
    *    garis oranye = posisi yang sedang tampil; ketuk grafik untuk melompat ke posisi itu.
    * 2) pemain + akurasi, 3) tabel: [label] [jumlah putih] [badge] [jumlah hitam]. */
   var reportGraph = null;
-  var DOT_COLORS = { brilliant:'#26c2a3', great:'#749bbf', inaccuracy:'#f7c631', mistake:'#ffa459', miss:'#ff7769', blunder:'#fa412d' };
+  var DOT_COLORS = { tricky:'#a873e8', brilliant:'#26c2a3', great:'#749bbf', inaccuracy:'#f7c631', mistake:'#ffa459', miss:'#ff7769', blunder:'#fa412d' };
   function whitePct(cp) {                                   // 0..100 (peluang menang putih)
     if (Math.abs(cp) >= 20000) return cp > 0 ? 100 : 0;
     return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
@@ -2072,7 +2090,7 @@
     root.appendChild(sN);
 
     var sV = section(tr('Display'));
-    sV.appendChild(field('Move Classification', tr('Automatically grades every move · minimum depth 10 (normal analysis depth 12), Brilliant/Great/Blunder verified at depth 14, MultiPV 2'), mkSwitch(S.moveClassification !== false, function (v) {
+    sV.appendChild(field('Move Classification', tr('Automatically grades every move · minimum depth 10 (normal analysis depth 12), Brilliant/Great/Blunder verified at depth 18, MultiPV 4'), mkSwitch(S.moveClassification !== false, function (v) {
       S.moveClassification = v; saveSettings();
       if (v) regradeAll();
       scheduleEngine();

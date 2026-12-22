@@ -31,7 +31,7 @@
  "Analyzing…": "Menganalisis…",
  "Animation speed": "Kecepatan animasi",
  "Arrow mode": "Mode panah",
- "Automatically grades every move · minimum depth 10 (normal analysis depth 12), Brilliant/Great/Blunder verified at depth 14, MultiPV 2": "Otomatis menilai setiap langkah · minimum depth 10 (analisis normal depth 12), Brilliant/Great/Blunder diverifikasi depth 14, MultiPV 2",
+ "Automatically grades every move · minimum depth 10 (normal analysis depth 12), Brilliant/Great/Blunder verified at depth 18, MultiPV 4": "Otomatis menilai setiap langkah · minimum depth 10 (analisis normal depth 12), Brilliant/Great/Blunder diverifikasi depth 18, MultiPV 4",
  "Autoplay": "Putar otomatis",
  "Best": "Terbaik",
  "Best variations shown at once": "Variasi terbaik yang ditampilkan sekaligus",
