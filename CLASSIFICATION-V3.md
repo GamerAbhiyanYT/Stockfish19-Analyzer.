@@ -51,3 +51,12 @@ Run the existing browser-based regression suite, especially:
 The added EP tests cover White/Black WDL perspective, native WDL EP calculation, sigmoid fallback, and the rule against mixing WDL and CP when only one endpoint has WDL.
 
 A successful build proves integration/compilation only. Classification quality still needs comparison against a representative set of labeled games and real-device performance testing.
+
+
+## Classification V4 — multi-ply tactical evidence
+
+Classification V4 adds a separate tactical evidence layer that replays the played candidate's legal principal variation for up to ten plies. Brilliant no longer relies only on the first two plies to identify a sacrifice: the PV must be legal, show a net material concession that persists after multiple best replies, and satisfy the existing Expected Points, position-safety, recapture, and verification safeguards. Tricky detection can also use a forcing continuation later in the candidate PV, which helps detect poisoned-piece and intermediate-threat ideas that are not visible from the played move alone.
+
+The whole-game scheduler continues to process every ply in the imported game and now uses this deeper PV evidence when each move is regraded. The PV replay is still bounded by the engine's available candidate lines; a dedicated `go searchmoves <played-uci>` pass for every move outside MultiPV 1–4 remains a separate follow-up. This distinction is intentional: the new tactical evidence improves multi-ply interpretation but does not claim that every out-of-window move has an independent restricted search.
+
+Validation: the browser regression suite checks legal multi-ply PV replay and rejection of a PV whose first move does not match the played move. A green build verifies integration, not Chess.com-equivalent empirical accuracy.
