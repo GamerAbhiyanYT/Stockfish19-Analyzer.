@@ -850,14 +850,9 @@
   // pengorbanan pada langkah kita yang lebih jauh di PV sebagai pengorbanan kandidat.
   // Pertukaran biasa (kehilangan lalu merebut kembali) tidak dihitung.
   function isSacrifice(before, pv) {
-    if (!pv || pv.length < 2) return false;
-    var p = before.clone(), us = before.turn, base = matDiff(p, us);
-    for (var i = 0; i < 2; i++) {
-      var m = p.parseUci(pv[i]);
-      if (!m) return false;
-      p.make(m);
-    }
-    return matDiff(p, us) - base <= -2;
+    if (!pv || !pv.length || !window.ClassificationV4) return false;
+    var audit = window.ClassificationV4.auditPv(before, pv[0], pv);
+    return !!(audit.valid && audit.sacrifice);
   }
   // Materi terbesar yang bisa direbut pihak yang jalan lewat pertukaran di petak sq.
   function exchange(pos, sq) {
@@ -919,7 +914,9 @@
       }
       if (!check && !mate) { var r = q.clone(); r.make(n); if (r.inCheck() && !r.legalMoves().length) mate = true; }
     });
-    return mate || targets >= 2;
+    // Multi-ply poisoned-piece / intermediate-threat detection. The PV must show
+    // a forcing continuation after the opponent's best reply, not just a visual threat.
+    return mate || targets >= 2 || (window.ClassificationV4 && window.ClassificationV4.multiPlyThreat(before, uci, arguments.length > 2 ? arguments[2] : []));
   }
   function zone(w) { return w < 35 ? 0 : w > 65 ? 2 : 1; }
   // Langkah ini merebut kembali bidak yang baru saja memakan (rekaptur sederhana)?
@@ -954,8 +951,12 @@
     // Brilliant: langkah terbaik/hampir terbaik dengan pengorbanan nyata yang bertahan di PV,
     // posisi sesudahnya tidak buruk, sebelumnya belum menang telak, dan bukan satu-satunya
     // langkah yang "kebetulan" sama baiknya dengan alternatif.
-    if (near && wB < 85 && wA >= 50 && !recap && (wS === null || Math.abs(wA - wS) <= 1.0 || wA - wS >= 4) &&
-        (leavesPiece(before, uci) || (bestPv && bestPv[0] === uci && !alreadyHanging(before) && isSacrifice(before, bestPv)))) {
+    var pvAudit = bestPv && window.ClassificationV4 ? window.ClassificationV4.auditPv(before, uci, bestPv) : null;
+    var provenSacrifice = !alreadyHanging(before) && (leavesPiece(before, uci) || (pvAudit && pvAudit.valid && pvAudit.sacrifice));
+    // Brilliant needs near-zero EP loss and a multi-ply-backed sacrifice, not merely
+    // a hanging piece or a two-ply material swing.
+    if (near && loss <= 0.02 && wB < 85 && wA >= 50 && !recap && (wS === null || Math.abs(wA - wS) <= 1.0 || wA - wS >= 4) &&
+        provenSacrifice) {
       if (solid) return ['Brilliant', '!!', 'brilliant'];
       pend = true;
     }
@@ -974,7 +975,7 @@
       var pg = index > 0 ? gradeFor(index - 1) : null;
       if (pg && (pg.cls === 'mistake' || pg.cls === 'blunder') && wB >= 65 && wA <= 65 && loss > 0.05)
         out = ['Miss', '×', 'miss'];
-      else if (loss > 0.02 && loss <= 0.10 && makesThreat(before, uci)) out = ['Tricky', '?!', 'tricky'];
+      else if (loss > 0.02 && loss <= 0.10 && makesThreat(before, uci, bestPv)) out = ['Tricky', '?!', 'tricky'];
       else if (loss <= 0.02) out = ['Excellent', '✓', 'excellent'];
       else if (loss <= 0.05) out = ['Good', '✓', 'good'];
       else {
