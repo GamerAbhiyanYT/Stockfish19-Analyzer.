@@ -87,7 +87,8 @@
 
   Controller.prototype._send = function (cmd) {
     if (this.h.onLog) this.h.onLog('>', cmd);
-    this.io.send(cmd);
+    var sent = this.io.send(cmd);
+    if (sent === false) throw new Error('Native Stockfish bridge rejected the command');
   };
 
   Controller.prototype._setState = function (s) {
@@ -185,15 +186,25 @@
     var job = this.pending;
     if (!job) return;
     this.pending = null;
-    if (job.raw) this._send(job.raw);
-    else {
-      this._send('position fen ' + job.startFen + (job.moves && job.moves.length ? ' moves ' + job.moves.join(' ') : ''));
-      this._send('go ' + job.go);
-    }
+
+    // Register job before sending "go": JNI output can arrive immediately.
     job.cancelled = false;
     this.cur = job;
     this.wantStop = false;
     this._setState('searching');
+    try {
+      if (job.raw) this._send(job.raw);
+      else {
+        this._send('position fen ' + job.startFen + (job.moves && job.moves.length ? ' moves ' + job.moves.join(' ') : ''));
+        this._send('go ' + job.go);
+      }
+    } catch (err) {
+      this.cur = null;
+      this.pending = null;
+      this.wantStop = false;
+      this._setState('dead');
+      if (this.h.onFatal) this.h.onFatal(tr('Could not send a command to Stockfish: {m}', { m: err && err.message ? err.message : String(err) }));
+    }
   };
 
   Controller.prototype.handleLine = function (line) {

@@ -167,5 +167,35 @@ let netOk = null;
 T4.ctl.loadNet('/b.nnue', ok => netOk = ok); T4.pump();
 check('loadNet: berhenti dulu lalu muat, tanpa deadlock', !T4.eng.deadlock && netOk === true && T4.ctl.state === 'idle' && T4.eng.vals['EvalFile'] === '/b.nnue');
 
+// 9) keluaran UCI yang tiba langsung saat go dikirim tidak boleh hilang.
+{
+  const events = { infos: 0, best: 0, fatal: 0 };
+  let ctl;
+  const io = { send(cmd) {
+    if (cmd === 'go depth 1') {
+      ctl.handleLine('info depth 1 seldepth 1 multipv 1 score cp 12 nodes 10 nps 1000 time 1 pv e2e4');
+      ctl.handleLine('bestmove e2e4');
+    }
+    return true;
+  }};
+  ctl = new E.Controller(io, {
+    onInfo: () => events.infos++,
+    onBestMove: () => events.best++,
+    onFatal: () => events.fatal++
+  });
+  ctl.state = 'idle';
+  ctl.search({ type:'analyze', startFen:'startfen', moves:[], go:'depth 1', options:{} });
+  check('hasil UCI sinkron diterima karena job sudah terdaftar', events.infos === 1 && events.best === 1);
+  check('state kembali idle setelah bestmove sinkron', ctl.state === 'idle' && ctl.cur === null);
+  check('tidak ada fatal error pada pengiriman normal', events.fatal === 0);
+}
+// 10) bridge native yang menolak perintah tidak boleh meninggalkan status searching.
+{
+  let fatal = 0;
+  const ctl = new E.Controller({ send: () => false }, { onFatal: () => fatal++ });
+  ctl.state = 'idle';
+  ctl.search({ type:'analyze', startFen:'startfen', moves:[], go:'depth 1', options:{} });
+  check('bridge menolak perintah: controller berhenti, bukan menggantung', ctl.state === 'dead' && ctl.cur === null && fatal === 1);
+}
 console.log(fail ? `\n${fail} GAGAL` : '\nSEMUA LULUS');
 process.exit(fail ? 1 : 0);
