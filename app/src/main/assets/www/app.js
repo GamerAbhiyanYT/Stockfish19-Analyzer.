@@ -668,9 +668,13 @@
       // Top Lanjutan: langkah terbaik engine untuk posisi sekarang (bukan langkah yang dimainkan).
       // Gunakan PV terbaik yang sudah tersedia meskipun pencarian baru saja selesai.
       // Job yang selesai tidak membuat suggestion arrow menjadi hilang.
-      var ln = an.lines[1]; u = ln && ln.pv && ln.pv[0];
+      var ln = an.lines[1], cached = cacheRec(game.index);
+      // Keep the current PV when available; otherwise reuse the same position's cache.
+      u = (ln && ln.pv && ln.pv[0]) || (cached && cached.pv && cached.pv[0]) || (cached && cached.best);
     }
     if (!u || u.length < 4) return;
+    // Ignore stale/illegal continuation moves instead of drawing misleading arrows.
+    if (S.arrowMode !== 'alternative' && !game.pos.parseUci(u)) return;
     var from = C.sqFrom(u.substr(0, 2)), to = C.sqFrom(u.substr(2, 2));
     if (from < 0 || to < 0) return;
     var a = center(from), b = center(to), dx = b.x - a.x, dy = b.y - a.y;
@@ -2196,6 +2200,13 @@
       onBestMove: onBestMove,
       onState: function () { refreshUi(); },
       onOptions: function () { renderEngineSettings(); },
+      onFatal: function (msg) {
+        engineReady = false;
+        setChip('bad', tr('Engine command failed'));
+        $('#hint').textContent = msg || tr('Stockfish could not process the request.');
+        toast(msg || tr('Stockfish could not process the request.'), 6000);
+        renderLines();
+      },
       onReady: function () {
         engineReady = true;
         $('#engVersion').textContent = eng.version + (netInfo ? ' · ' + netInfo.name : '');
