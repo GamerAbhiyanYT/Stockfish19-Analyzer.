@@ -191,8 +191,8 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void send(String cmd) {
-            EngineBridge.send(cmd);
+        public boolean send(String cmd) {
+            return EngineBridge.send(cmd);
         }
 
         @JavascriptInterface
