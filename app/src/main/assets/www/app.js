@@ -766,7 +766,7 @@
       var r = evalCache[keys[i]];
       if (!r || !r.done || !Number.isFinite(r.white) || !r.best) continue;
       saved[keys[i]] = { depth:r.depth, best:r.best, pv:(r.pv || []).slice(0,12), white:r.white, wdl:r.wdl || null,
-        second:r.second, secondMove:r.secondMove, alternatives:(r.alternatives || []).slice(0,4).map(function (a) {
+        second:r.second, secondMove:r.secondMove, playedCandidate:r.playedCandidate || null, alternatives:(r.alternatives || []).slice(0,4).map(function (a) {
           return { move:a.move, white:a.white, wdl:a.wdl || null, pv:(a.pv || []).slice(0,12), depth:a.depth || r.depth };
         }), done:true, deep:!!r.deep };
       kept++;
@@ -850,14 +850,9 @@
   // pengorbanan pada langkah kita yang lebih jauh di PV sebagai pengorbanan kandidat.
   // Pertukaran biasa (kehilangan lalu merebut kembali) tidak dihitung.
   function isSacrifice(before, pv) {
-    if (!pv || pv.length < 2) return false;
-    var p = before.clone(), us = before.turn, base = matDiff(p, us);
-    for (var i = 0; i < 2; i++) {
-      var m = p.parseUci(pv[i]);
-      if (!m) return false;
-      p.make(m);
-    }
-    return matDiff(p, us) - base <= -2;
+    if (!pv || !pv.length || !window.ClassificationV4) return false;
+    var audit = window.ClassificationV4.auditPv(before, pv[0], pv);
+    return !!(audit.valid && audit.sacrifice);
   }
   // Materi terbesar yang bisa direbut pihak yang jalan lewat pertukaran di petak sq.
   function exchange(pos, sq) {
@@ -902,7 +897,7 @@
     var p = before.clone(), m = p.parseUci(uci);
     if (!m) return false;
     var us = before.turn, fwd = (m.to >> 3) - (m.from >> 3);
-    if ((us === 0 ? fwd : -fwd) < 0 || p.board[m.to]) return false; // langkah mundur / makan biasa
+    if (p.board[m.to]) return false; // capture langsung bukan Tricky; jangan menolak langkah non-pion yang bergerak ke belakang
     p.make(m);
     if (p.inCheck()) {
       // skak sekaligus menyerang perwira lain
@@ -919,7 +914,9 @@
       }
       if (!check && !mate) { var r = q.clone(); r.make(n); if (r.inCheck() && !r.legalMoves().length) mate = true; }
     });
-    return mate || targets >= 2;
+    // Multi-ply poisoned-piece / intermediate-threat detection. The PV must show
+    // a forcing continuation after the opponent's best reply, not just a visual threat.
+    return mate || targets >= 2 || (window.ClassificationV4 && window.ClassificationV4.multiPlyThreat(before, uci, arguments.length > 2 ? arguments[2] : []));
   }
   function zone(w) { return w < 35 ? 0 : w > 65 ? 2 : 1; }
   // Langkah ini merebut kembali bidak yang baru saja memakan (rekaptur sederhana)?
@@ -954,8 +951,12 @@
     // Brilliant: langkah terbaik/hampir terbaik dengan pengorbanan nyata yang bertahan di PV,
     // posisi sesudahnya tidak buruk, sebelumnya belum menang telak, dan bukan satu-satunya
     // langkah yang "kebetulan" sama baiknya dengan alternatif.
-    if (near && wB < 85 && wA >= 50 && !recap && (wS === null || Math.abs(wA - wS) <= 1.0 || wA - wS >= 4) &&
-        (leavesPiece(before, uci) || (bestPv && bestPv[0] === uci && !alreadyHanging(before) && isSacrifice(before, bestPv)))) {
+    var pvAudit = bestPv && window.ClassificationV4 ? window.ClassificationV4.auditPv(before, uci, bestPv) : null;
+    var provenSacrifice = !alreadyHanging(before) && !!(pvAudit && pvAudit.valid && pvAudit.sacrifice);
+    // Brilliant needs near-zero EP loss and a multi-ply-backed sacrifice, not merely
+    // a hanging piece or a two-ply material swing.
+    if (near && loss <= 0.02 && wB < 85 && wA >= 50 && !recap && (wS === null || Math.abs(wA - wS) <= 1.0 || wA - wS >= 4) &&
+        provenSacrifice) {
       if (solid) return ['Brilliant', '!!', 'brilliant'];
       pend = true;
     }
@@ -974,7 +975,7 @@
       var pg = index > 0 ? gradeFor(index - 1) : null;
       if (pg && (pg.cls === 'mistake' || pg.cls === 'blunder') && wB >= 65 && wA <= 65 && loss > 0.05)
         out = ['Miss', '×', 'miss'];
-      else if (loss > 0.02 && loss <= 0.10 && makesThreat(before, uci)) out = ['Tricky', '?!', 'tricky'];
+      else if (loss > 0.02 && loss <= 0.10 && makesThreat(before, uci, bestPv)) out = ['Tricky', '?!', 'tricky'];
       else if (loss <= 0.02) out = ['Excellent', '✓', 'excellent'];
       else if (loss <= 0.05) out = ['Good', '✓', 'good'];
       else {
@@ -1074,6 +1075,7 @@
       if (line.move === uci) { candidate = line; rank = lineIndex + 1; }
       else if (line.white * sg > bestOther) { bestOther = line.white * sg; bestOtherLine = line; }
     });
+    if (!candidate && a.playedCandidate && a.playedCandidate.move === uci) candidate = a.playedCandidate;
     if (candidate) mA = candidate.white * sg;
     if (bestOther > -Infinity) mS = bestOther;
     var isBest = uci === a.best;
@@ -1100,7 +1102,7 @@
     var a = cacheRec(i), b = cacheRec(i + 1);
     if (!a || !b || !recOk(a) || !recOk(b)) return false;
     var key = moveKeyAt(i, all), old = moveGrades[i];
-    var sig = [a.depth, a.deep ? 1 : 0, a.best, JSON.stringify((a.alternatives || []).map(function (x) { return [x.move, x.white, x.wdl, x.depth]; })), a.wdl, b.depth, b.deep ? 1 : 0, b.white, b.wdl].join(',');
+    var sig = [a.depth, a.deep ? 1 : 0, a.best, JSON.stringify((a.alternatives || []).map(function (x) { return [x.move, x.white, x.wdl, x.depth]; })), JSON.stringify(a.playedCandidate || null), a.wdl, b.depth, b.deep ? 1 : 0, b.white, b.wdl].join(',');
     if (old && old.key === key && old.sig === sig) return false;     // tidak ada yang berubah
     var g = gradeFromRecs(i, a, b);
     moveGrades[i] = { sig: sig, key: key, index: i, uci: game.moves[i].uci, label: g.res[0], symbol: g.res[1], cls: g.res[2], pending: !!g.res[3], verified: g.solid,
@@ -1130,7 +1132,7 @@
   function clsWanted() { return !!eng && engineReady && !review.active && !paused && (S.moveClassification !== false || S.arrowMode === 'alternative'); }
 
   function mkClsTask(n, deep) {
-    return { key: keyAt(n), fen: fenAt(n), deep: deep, time: Math.round((deep ? CLS.TIME_DEEP : (n >= game.index - 1 ? CLS.TIME_NEW : CLS.TIME_OLD)) * (1 + 1.5 * (clsAttempts[keyAt(n) + (deep ? 'D' : 'S')] || 0))) };
+    return { key: keyAt(n), fen: fenAt(n), deep: deep, candidateUci: arguments.length > 2 ? arguments[2] : null, time: Math.round((deep ? CLS.TIME_DEEP : (n >= game.index - 1 ? CLS.TIME_NEW : CLS.TIME_OLD)) * (1 + 1.5 * (clsAttempts[keyAt(n) + (deep ? 'D' : 'S')] || 0))) };
   }
   // Posisi berikutnya yang butuh pencarian. Terbaru dulu; verifikasi dalam hanya untuk kandidat penting.
   function nextClsTask() {
@@ -1147,6 +1149,16 @@
       }
     }
     if (!full) return null;
+    // Every played move outside MultiPV 1–4 receives its own restricted search.
+    // This prevents the post-move cached position score from standing in for the move itself.
+    for (i = 0; i < game.moves.length; i++) {
+      var baseRec = cacheRec(i), played = game.moves[i].uci;
+      if (!baseRec || baseRec.terminal) continue;
+      var inWindow = (baseRec.alternatives || []).some(function (x) { return x.move === played; });
+      if (inWindow || (baseRec.playedCandidate && baseRec.playedCandidate.move === played && baseRec.playedCandidate.depth >= CLS.MIN)) continue;
+      var ptag = keyAt(i) + 'P' + played;
+      if ((clsAttempts[ptag] || 0) < 2) return mkClsTask(i, false, played);
+    }
     var dt = deepTargets();
     return dt.length ? mkClsTask(dt[0], true) : null;
   }
@@ -1184,15 +1196,25 @@
   function makeClsJob(t) {
     var turn = 0;
     try { turn = C.Position.fromFen(t.fen).turn; } catch (e) { /* abaikan */ }
-    return { type: 'cls', key: t.key, deep: t.deep, startFen: t.fen, moves: [], turn: turn, lines: {},
-      go: 'depth ' + (t.deep ? CLS.DEEP : CLS.DEPTH) + ' movetime ' + t.time,
-      options: { MultiPV: 4, UCI_ShowWDL: 'true', UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
+    return { type: 'cls', key: t.key, deep: t.deep, candidateUci: t.candidateUci || null, startFen: t.fen, moves: [], turn: turn, lines: {},
+      go: (t.candidateUci ? 'searchmoves ' + t.candidateUci + ' ' : '') + 'depth ' + (t.deep ? CLS.DEEP : CLS.DEPTH) + ' movetime ' + t.time,
+      options: { MultiPV: t.candidateUci ? 1 : 4, UCI_ShowWDL: 'true', UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
   }
 
   function clsStore(job, completed) {
-    var l1 = job.lines[1], tag = job.key + (job.deep ? 'D' : 'S');
+    var l1 = job.lines[1], tag = job.candidateUci ? job.key + 'P' + job.candidateUci : job.key + (job.deep ? 'D' : 'S');
     if (completed) clsAttempts[tag] = (clsAttempts[tag] || 0) + 1;
     if (!l1 || !l1.pv.length) return;
+    if (!completed && l1.depth < CLS.MIN) return;
+    if (job.candidateUci) {
+      var base = evalCache[job.key];
+      if (base && !base.terminal && (!base.playedCandidate || l1.depth >= base.playedCandidate.depth)) {
+        base.playedCandidate = { move:job.candidateUci, white:l1.white, wdl:l1.wdl || null, pv:l1.pv.slice(0,12), depth:l1.depth, done:!!completed };
+        if (completed) persistEvalCache();
+        regradeKey(job.key);
+      }
+      return;
+    }
     if (!completed && l1.depth < CLS.MIN) return;
     var alternatives = [];
     for (var li = 1; li <= 4; li++) {
@@ -2210,7 +2232,7 @@
   window.onAppResume = function () { paused = false; if (eng && engineReady) applyEngineOptions(); scheduleEngine(); };
 
   // Pintu uji (hanya aktif bila halaman menyetel window.__AXTEST = {} sebelum memuat skrip).
-  if (window.__AXTEST) window.__AXTEST = { gradeMove: gradeMove, wpOf: wpOf, v3: window.ClassificationV3, isSacrifice: isSacrifice, game: function () { return game; },
+  if (window.__AXTEST) window.__AXTEST = { gradeMove: gradeMove, wpOf: wpOf, v3: window.ClassificationV3, v4: window.ClassificationV4, isSacrifice: isSacrifice, game: function () { return game; },
     cache: function () { return evalCache; }, openingAt: openingAt, isBookMove: isBookMove, grades: function () { return moveGrades; }, CLS: CLS, regradeAll: regradeAll, keyAt: keyAt };
 
   /* --------------------------------------------------------------- mulai */
