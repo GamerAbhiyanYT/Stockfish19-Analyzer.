@@ -87,7 +87,8 @@
 
   Controller.prototype._send = function (cmd) {
     if (this.h.onLog) this.h.onLog('>', cmd);
-    this.io.send(cmd);
+    var sent = this.io.send(cmd);
+    if (sent === false) throw new Error('Native Stockfish bridge rejected the command');
   };
 
   Controller.prototype._setState = function (s) {
