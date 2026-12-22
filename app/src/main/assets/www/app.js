@@ -868,32 +868,31 @@
     });
     return best;
   }
-  // Perwira (bukan pion) sengaja dibiarkan bisa direbut dengan rugi bersih >= 2 poin.
-  function leavesPiece(before, uci) {
+  // Sesudah langkah ini ada perwira kita yang tetap ditawarkan (bisa direbut untung >= 2) dan nilainya
+  // tidak tertutup oleh bidak yang baru kita makan. Pengorbanan yang dibiarkan berlanjut ikut dihitung.
+  function leftEnPrise(before, uci) {
     var p = before.clone(), m = p.parseUci(uci);
     if (!m) return false;
-    var us = before.turn, enemyBefore = before.clone(), threatenedBefore = {};
-    // Jangan anggap Brilliant bila perwira tersebut memang sudah bisa dimakan sebelumnya.
-    enemyBefore.turn = 1 - us; enemyBefore.ep = -1;
-    enemyBefore.legalMoves().forEach(function (reply) {
-      var victim = enemyBefore.board[reply.to];
-      if (victim && C.colorOf(victim) === us && C.typeOf(victim) !== C.P && C.typeOf(victim) !== C.K)
-        threatenedBefore[reply.to] = true;
-    });
+    var us = before.turn, got = before.board[m.to] ? MAT_VAL[C.typeOf(before.board[m.to])] || 0 : 0;
     p.make(m);
-    // Hanya perwira yang baru menjadi sasaran taktis setelah langkah ini.
     return p.board.some(function (x, sq) {
-      return !!x && C.colorOf(x) === us && C.typeOf(x) !== C.P && C.typeOf(x) !== C.K &&
-        !threatenedBefore[sq] && exchange(p, sq) >= 2;
+      return !!x && C.colorOf(x) === us && C.typeOf(x) !== C.P && C.typeOf(x) !== C.K && exchange(p, sq) - got >= 2;
     });
+  }
+  // Bidak yang dijalankan sedang terancam: menyelamatkannya adalah langkah wajar, bukan Great.
+  function escapes(before, uci) {
+    var m = before.parseUci(uci);
+    if (!m || C.typeOf(before.board[m.from]) === C.K) return false;
+    var e = before.clone(); e.turn = 1 - before.turn; e.ep = -1;
+    return exchange(e, m.from) >= 2;
   }
   // Sudah ada perwira kita yang bisa direbut dengan untung >= 2 SEBELUM langkah ini? (pengorbanan lama)
   // Bila ya, PV mesin yang berisi hilangnya perwira itu bukan hasil langkah ini -> bukan Brilliant.
-  function alreadyHanging(before) {
+  function alreadyHanging(before, movedFrom) {   // bidak yang dijalankan tidak dihitung
     var us = before.turn, e = before.clone();
     e.turn = 1 - us; e.ep = -1;
     return e.board.some(function (x, sq) {
-      return !!x && C.colorOf(x) === us && C.typeOf(x) !== C.P && C.typeOf(x) !== C.K && exchange(e, sq) >= 2;
+      return sq !== movedFrom && !!x && C.colorOf(x) === us && C.typeOf(x) !== C.P && C.typeOf(x) !== C.K && exchange(e, sq) >= 2;
     });
   }
   // Tricky: ancaman baru (skakmat 1 langkah atau garpu) dari buah yang tidak bisa direbut.
@@ -935,6 +934,12 @@
     if (!reply || (reply.to === m.to && p.board[reply.to])) return false;
     return expectedPoints(lines[0].white * sg) - expectedPoints(lines[1].white * sg) >= 0.12;
   }
+  function givesCheck(before, uci) {
+    var p = before.clone(), m = p.parseUci(uci);
+    if (!m) return false;
+    p.make(m);
+    return p.inCheck();
+  }
   function zone(w) { return w < 35 ? 0 : w > 65 ? 2 : 1; }
   // Langkah ini merebut kembali bidak yang baru saja memakan (rekaptur sederhana)?
   function isRecapture(index) {
@@ -965,21 +970,27 @@
     if (before.legalMoves().length === 1) return ['Forced', '↗', 'forced'];
     var wS = epMetrics && Number.isFinite(epMetrics.second) ? epMetrics.second * 100 : ((moverSecond === null || moverSecond === undefined) ? null : wpOf(moverSecond));
     var recap = isRecapture(index), pend = false;
+    // Mat: melewatkan mat = Miss; membiarkan diri di-mat = Mistake (sudah kalah) atau Blunder.
+    var mated = !isBest && moverBefore > -29000 && (moverAfter <= -29000 || !!(epMetrics && epMetrics.allowsMate));
+    if (mated || (!isBest && moverBefore >= 29000 && moverAfter < 29000)) {
+      var mr = !mated ? ['Miss', '×', 'miss'] : moverBefore < -500 ? ['Mistake', '?', 'mistake'] : ['Blunder', '??', 'blunder'];
+      mr.push(!solid);
+      return mr;
+    }
     // Brilliant: langkah terbaik/hampir terbaik dengan pengorbanan nyata yang bertahan di PV,
     // posisi sesudahnya tidak buruk, sebelumnya belum menang telak, dan bukan satu-satunya
     // langkah yang "kebetulan" sama baiknya dengan alternatif.
     var pvAudit = bestPv && window.ClassificationV4 ? window.ClassificationV4.auditPv(before, uci, bestPv) : null;
-    var provenSacrifice = !alreadyHanging(before) && !!(pvAudit && pvAudit.valid && pvAudit.sacrifice);
-    // Brilliant needs near-zero EP loss and a multi-ply-backed sacrifice, not merely
-    // a hanging piece or a two-ply material swing.
-    if (near && loss <= 0.02 && wB < 85 && wA >= 50 && !recap && (wS === null || wA - wS >= 4) &&
-        provenSacrifice) {
+    var sacrifice = leftEnPrise(before, uci) ||
+      (!alreadyHanging(before) && !!(pvAudit && pvAudit.valid && pvAudit.sacrifice));
+    // "Sudah menang telak" dinilai dari langkah ALTERNATIF: bila tanpa pengorbanan pun pasti menang, bukan Brilliant.
+    if (near && !before.inCheck() && wA >= 50 && !recap && (wS === null || wS < 97.5) && sacrifice) {
       if (solid) return ['Brilliant', '!!', 'brilliant'];
       pend = true;
     }
     // Great: langkah terbaik yang kritis — mengubah kalah menjadi imbang / imbang menjadi menang,
     // atau satu-satunya langkah yang mempertahankan posisi. Bukan rekaptur biasa, bukan posisi menang telak.
-    if (isBest && wS !== null && !recap && wB < 90) {
+    if (isBest && wS !== null && !recap && wB < 90 && !escapes(before, uci)) {
       var gap = wA - wS;
       if ((zone(wS) < zone(wA) && gap >= 12) || (gap >= 20 && wA >= 30)) {
         if (solid) return ['Great', '!', 'great'];
@@ -992,7 +1003,7 @@
       var pg = index > 0 ? gradeFor(index - 1) : null;
       if (pg && (pg.cls === 'mistake' || pg.cls === 'blunder') && wB >= 65 && wA <= 65 && loss > 0.05)
         out = ['Miss', '×', 'miss'];
-      else if (loss > 0.02 && loss <= 0.10 && epAfter >= 0.30 &&
+      else if (loss > 0.02 && loss <= 0.10 && epAfter >= 0.30 && !givesCheck(before, uci) &&
           (epMetrics && epMetrics.onlyReply != null ? epMetrics.onlyReply : makesThreat(before, uci))) out = ['Tricky', '!?', 'tricky'];
       else if (loss <= 0.02) out = ['Excellent', '✓', 'excellent'];
       else if (loss <= 0.05) out = ['Good', '✓', 'good'];
@@ -1108,6 +1119,7 @@
     metrics.second = bestOtherLine ? window.ClassificationV3.expectedPointsFor(bestOtherLine, sg, !!(a.wdl && bestOtherLine.wdl)) : null;
     if (isBest) metrics.after = metrics.before;
     metrics.onlyReply = onlyGoodReply(before, uci, b);
+    metrics.allowsMate = b.white * sg <= -29000;
     var res = gradeMove(before, uci, isBest, candidatePv, mB, mA, mS, i, solid, metrics);
     // Kesalahan berat dari evaluasi yang belum diverifikasi dalam sering keliru (taktik jauh / mat yang baru
     // terlihat di depth tinggi, atau depth kedua posisi tidak sama). Tampilkan sementara paling berat
