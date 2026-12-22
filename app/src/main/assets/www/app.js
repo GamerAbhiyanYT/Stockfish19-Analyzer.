@@ -766,7 +766,7 @@
       var r = evalCache[keys[i]];
       if (!r || !r.done || !Number.isFinite(r.white) || !r.best) continue;
       saved[keys[i]] = { depth:r.depth, best:r.best, pv:(r.pv || []).slice(0,12), white:r.white, wdl:r.wdl || null,
-        second:r.second, secondMove:r.secondMove, alternatives:(r.alternatives || []).slice(0,4).map(function (a) {
+        second:r.second, secondMove:r.secondMove, playedCandidate:r.playedCandidate || null, alternatives:(r.alternatives || []).slice(0,4).map(function (a) {
           return { move:a.move, white:a.white, wdl:a.wdl || null, pv:(a.pv || []).slice(0,12), depth:a.depth || r.depth };
         }), done:true, deep:!!r.deep };
       kept++;
@@ -1075,6 +1075,7 @@
       if (line.move === uci) { candidate = line; rank = lineIndex + 1; }
       else if (line.white * sg > bestOther) { bestOther = line.white * sg; bestOtherLine = line; }
     });
+    if (!candidate && a.playedCandidate && a.playedCandidate.move === uci) candidate = a.playedCandidate;
     if (candidate) mA = candidate.white * sg;
     if (bestOther > -Infinity) mS = bestOther;
     var isBest = uci === a.best;
@@ -1101,7 +1102,7 @@
     var a = cacheRec(i), b = cacheRec(i + 1);
     if (!a || !b || !recOk(a) || !recOk(b)) return false;
     var key = moveKeyAt(i, all), old = moveGrades[i];
-    var sig = [a.depth, a.deep ? 1 : 0, a.best, JSON.stringify((a.alternatives || []).map(function (x) { return [x.move, x.white, x.wdl, x.depth]; })), a.wdl, b.depth, b.deep ? 1 : 0, b.white, b.wdl].join(',');
+    var sig = [a.depth, a.deep ? 1 : 0, a.best, JSON.stringify((a.alternatives || []).map(function (x) { return [x.move, x.white, x.wdl, x.depth]; })), JSON.stringify(a.playedCandidate || null), a.wdl, b.depth, b.deep ? 1 : 0, b.white, b.wdl].join(',');
     if (old && old.key === key && old.sig === sig) return false;     // tidak ada yang berubah
     var g = gradeFromRecs(i, a, b);
     moveGrades[i] = { sig: sig, key: key, index: i, uci: game.moves[i].uci, label: g.res[0], symbol: g.res[1], cls: g.res[2], pending: !!g.res[3], verified: g.solid,
@@ -1131,7 +1132,7 @@
   function clsWanted() { return !!eng && engineReady && !review.active && !paused && (S.moveClassification !== false || S.arrowMode === 'alternative'); }
 
   function mkClsTask(n, deep) {
-    return { key: keyAt(n), fen: fenAt(n), deep: deep, time: Math.round((deep ? CLS.TIME_DEEP : (n >= game.index - 1 ? CLS.TIME_NEW : CLS.TIME_OLD)) * (1 + 1.5 * (clsAttempts[keyAt(n) + (deep ? 'D' : 'S')] || 0))) };
+    return { key: keyAt(n), fen: fenAt(n), deep: deep, candidateUci: arguments.length > 2 ? arguments[2] : null, time: Math.round((deep ? CLS.TIME_DEEP : (n >= game.index - 1 ? CLS.TIME_NEW : CLS.TIME_OLD)) * (1 + 1.5 * (clsAttempts[keyAt(n) + (deep ? 'D' : 'S')] || 0))) };
   }
   // Posisi berikutnya yang butuh pencarian. Terbaru dulu; verifikasi dalam hanya untuk kandidat penting.
   function nextClsTask() {
@@ -1148,6 +1149,16 @@
       }
     }
     if (!full) return null;
+    // Every played move outside MultiPV 1–4 receives its own restricted search.
+    // This prevents the post-move cached position score from standing in for the move itself.
+    for (i = 0; i < game.moves.length; i++) {
+      var baseRec = cacheRec(i), played = game.moves[i].uci;
+      if (!baseRec || baseRec.terminal) continue;
+      var inWindow = (baseRec.alternatives || []).some(function (x) { return x.move === played; });
+      if (inWindow || (baseRec.playedCandidate && baseRec.playedCandidate.move === played && baseRec.playedCandidate.depth >= CLS.MIN)) continue;
+      var ptag = keyAt(i) + 'P' + played;
+      if ((clsAttempts[ptag] || 0) < 2) return mkClsTask(i, false, played);
+    }
     var dt = deepTargets();
     return dt.length ? mkClsTask(dt[0], true) : null;
   }
@@ -1185,15 +1196,24 @@
   function makeClsJob(t) {
     var turn = 0;
     try { turn = C.Position.fromFen(t.fen).turn; } catch (e) { /* abaikan */ }
-    return { type: 'cls', key: t.key, deep: t.deep, startFen: t.fen, moves: [], turn: turn, lines: {},
-      go: 'depth ' + (t.deep ? CLS.DEEP : CLS.DEPTH) + ' movetime ' + t.time,
-      options: { MultiPV: 4, UCI_ShowWDL: 'true', UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
+    return { type: 'cls', key: t.key, deep: t.deep, candidateUci: t.candidateUci || null, startFen: t.fen, moves: [], turn: turn, lines: {},
+      go: (t.candidateUci ? 'searchmoves ' + t.candidateUci + ' ' : '') + 'depth ' + (t.deep ? CLS.DEEP : CLS.DEPTH) + ' movetime ' + t.time,
+      options: { MultiPV: t.candidateUci ? 1 : 4, UCI_ShowWDL: 'true', UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
   }
 
   function clsStore(job, completed) {
-    var l1 = job.lines[1], tag = job.key + (job.deep ? 'D' : 'S');
+    var l1 = job.lines[1], tag = job.candidateUci ? job.key + 'P' + job.candidateUci : job.key + (job.deep ? 'D' : 'S');
     if (completed) clsAttempts[tag] = (clsAttempts[tag] || 0) + 1;
     if (!l1 || !l1.pv.length) return;
+    if (job.candidateUci) {
+      var base = evalCache[job.key];
+      if (base && !base.terminal && (!base.playedCandidate || l1.depth >= base.playedCandidate.depth)) {
+        base.playedCandidate = { move:job.candidateUci, white:l1.white, wdl:l1.wdl || null, pv:l1.pv.slice(0,12), depth:l1.depth, done:!!completed };
+        if (completed) persistEvalCache();
+        regradeKey(job.key);
+      }
+      return;
+    }
     if (!completed && l1.depth < CLS.MIN) return;
     var alternatives = [];
     for (var li = 1; li <= 4; li++) {
