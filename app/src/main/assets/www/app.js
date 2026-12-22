@@ -897,7 +897,7 @@
     var p = before.clone(), m = p.parseUci(uci);
     if (!m) return false;
     var us = before.turn, fwd = (m.to >> 3) - (m.from >> 3);
-    if ((us === 0 ? fwd : -fwd) < 0 || p.board[m.to]) return false; // langkah mundur / makan biasa
+    if (p.board[m.to]) return false; // capture langsung bukan Tricky; jangan menolak langkah non-pion yang bergerak ke belakang
     p.make(m);
     if (p.inCheck()) {
       // skak sekaligus menyerang perwira lain
