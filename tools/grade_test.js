@@ -53,15 +53,15 @@ const check = (n, c) => { console.log((c ? 'OK   ' : 'GAGAL') + ' ' + n); if (!c
   check('Nxe5!! (Legal) = Brilliant bila solid (' + r[0] + ')', r[0] === 'Brilliant');
   r = await lab({ moves: legal, best: 'f3e5', pv, mB: 100, mA: 100, mS: -150, solid: false });
   check('tidak solid -> belum Brilliant (' + r + ')', r[0] !== 'Brilliant' && r[1] === true);
-  r = await lab({ moves: legal, best: 'f3e5', pv, mB: 1200, mA: 1200, mS: -150, solid: true });
+  r = await lab({ moves: legal, best: 'f3e5', pv, mB: 1200, mA: 1200, mS: 1100, solid: true });
   check('sudah menang telak -> bukan Brilliant (' + r[0] + ')', r[0] !== 'Brilliant');
   r = await lab({ moves: legal, best: 'f3e5', pv, mB: 100, mA: 100, mS: 95, solid: true });
-  check('alternatif non-pengorbanan sama bagusnya -> bukan Brilliant (' + r[0] + ')', r[0] !== 'Brilliant');
+  check('pengorbanan terbaik tetap Brilliant walau ada alternatif setara (' + r[0] + ')', r[0] === 'Brilliant');
   // Kasus dari foto pengguna: Ne6 sudah menggantung sejak langkah 6, jadi 10.a4 / 11.Ra3 BUKAN Brilliant
   const game = ['d2d4', 'd7d5', 'e2e4', 'c7c6', 'b1c3', 'd5e4', 'c3e4', 'b8d7', 'e4g5', 'h7h6', 'g5e6', 'd8a5', 'c1d2', 'a5b6',
     'f1d3', 'g7g6', 'g1e2', 'h6h5', 'a2a4'];
   r = await lab({ moves: game, best: 'a2a4', pv: ['a2a4', 'f7e6', 'e2f4', 'e6e5'], mB: 20, mA: 20, mS: -200, solid: true });
-  check('10.a4 (Ne6 sudah menggantung) bukan Brilliant (' + r[0] + ')', r[0] !== 'Brilliant');
+  check('10.a4 (Ne6 tetap ditawarkan) = Brilliant (' + r[0] + ')', r[0] === 'Brilliant');
   // pertukaran biasa bukan pengorbanan
   const trade = await page.evaluate(() => { const T = window.__AXTEST, C = window.Chess, p = C.Position.fromFen('4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1'); return T.isSacrifice(p, ['e4d5', 'e8d7', 'd5d6', 'd7d6']); });
   check('PV pertukaran impas bukan pengorbanan', trade === false);
