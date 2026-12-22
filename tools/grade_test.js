@@ -75,6 +75,20 @@ const check = (n, c) => { console.log((c ? 'OK   ' : 'GAGAL') + ' ' + n); if (!c
     const loss = await page.evaluate((cp) => (0.5 - 1 / (1 + Math.exp(-cp / 240))).toFixed(3), cp);
     check(`kehilangan EP ${loss} (eval 0 -> ${cp}cp) = ${want} (${got})`, got === want);
   }
+  // Classification V3: native Stockfish WDL becomes Expected Points, with POV normalized.
+  const v3 = await page.evaluate(() => {
+    const V = window.__AXTEST.v3;
+    const before = { white:0, wdl:[700,200,100] }; // White EP = 0.80
+    const after = { white:0, wdl:[300,400,300] };  // White EP = 0.50
+    const white = V.measure(before, after, 1);
+    const black = V.measure(before, after, -1);
+    const mixed = V.measure({ white:100, wdl:[700,200,100] }, { white:50 }, 1);
+    return { white, black, mixed, fallback:V.expectedPoints(0) };
+  });
+  check('WDL -> EP White benar (0.80 ke 0.50)', Math.abs(v3.white.before - 0.8) < 1e-9 && Math.abs(v3.white.after - 0.5) < 1e-9 && Math.abs(v3.white.loss - 0.3) < 1e-9);
+  check('WDL perspektif Black dibalik benar (0.20 ke 0.50)', Math.abs(v3.black.before - 0.2) < 1e-9 && Math.abs(v3.black.after - 0.5) < 1e-9 && v3.black.loss === 0);
+  check('tidak mencampur WDL dan CP saat salah satu endpoint tidak punya WDL', v3.mixed.usedWdl === false && Math.abs(v3.mixed.before - v3.mixed.after) > 0.01);
+  check('sigmoid fallback posisi imbang = 0.50', Math.abs(v3.fallback - 0.5) < 1e-9);
   check('tidak ada error JS', errors.length === 0);
   if (errors.length) console.log(errors.join('\n'));
   await browser.close();
