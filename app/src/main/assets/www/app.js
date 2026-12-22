@@ -2211,7 +2211,7 @@
   window.onAppResume = function () { paused = false; if (eng && engineReady) applyEngineOptions(); scheduleEngine(); };
 
   // Pintu uji (hanya aktif bila halaman menyetel window.__AXTEST = {} sebelum memuat skrip).
-  if (window.__AXTEST) window.__AXTEST = { gradeMove: gradeMove, wpOf: wpOf, v3: window.ClassificationV3, isSacrifice: isSacrifice, game: function () { return game; },
+  if (window.__AXTEST) window.__AXTEST = { gradeMove: gradeMove, wpOf: wpOf, v3: window.ClassificationV3, v4: window.ClassificationV4, isSacrifice: isSacrifice, game: function () { return game; },
     cache: function () { return evalCache; }, openingAt: openingAt, isBookMove: isBookMove, grades: function () { return moveGrades; }, CLS: CLS, regradeAll: regradeAll, keyAt: keyAt };
 
   /* --------------------------------------------------------------- mulai */
