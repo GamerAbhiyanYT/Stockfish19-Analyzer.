@@ -1205,6 +1205,7 @@
     var l1 = job.lines[1], tag = job.candidateUci ? job.key + 'P' + job.candidateUci : job.key + (job.deep ? 'D' : 'S');
     if (completed) clsAttempts[tag] = (clsAttempts[tag] || 0) + 1;
     if (!l1 || !l1.pv.length) return;
+    if (!completed && l1.depth < CLS.MIN) return;
     if (job.candidateUci) {
       var base = evalCache[job.key];
       if (base && !base.terminal && (!base.playedCandidate || l1.depth >= base.playedCandidate.depth)) {
