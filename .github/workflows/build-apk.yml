@@ -29,6 +29,9 @@ jobs:
           node tools/build_openings.js || echo "Sebagian baris pembukaan dilewati (tidak fatal)"
       - name: Bangun sounds.js dari 12 efek MP3
         run: node tools/build_sounds.js
+      - name: Validasi Classification V4
+        run: |
+          node --check app/src/main/assets/www/classification-v4.js
       - name: Validasi JavaScript dan aturan catur
         run: |
           node --check app/src/main/assets/www/app.js
