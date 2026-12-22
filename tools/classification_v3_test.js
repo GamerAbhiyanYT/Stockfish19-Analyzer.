@@ -5,13 +5,10 @@ const V3 = require('../app/src/main/assets/www/classification-v3.js');
 const before = { white:0, wdl:[700,200,100] }; // White EP 0.80
 const after = { white:0, wdl:[300,400,300] };  // White EP 0.50
 const white = V3.measure(before, after, 1);
-const black = V3.measure(before, after, -1);
-assert(Math.abs(white.before - 0.8) < 1e-9, 'White before EP');
-assert(Math.abs(white.after - 0.5) < 1e-9, 'White after EP');
-assert(Math.abs(white.loss - 0.3) < 1e-9, 'White EP loss');
-assert(Math.abs(black.before - 0.2) < 1e-9, 'Black before EP is inverted');
-assert(Math.abs(black.after - 0.5) < 1e-9, 'Black after EP is inverted');
-assert.strictEqual(black.loss, 0, 'Black perspective recognizes improvement');
+assert.strictEqual(white.usedWdl, false, 'Classification ignores engine WDL');
+assert.strictEqual(white.loss, 0, 'Same CP means no loss');
+const drop = V3.measure({ white:0 }, { white:-100 }, 1);
+assert(drop.loss > 0.05 && drop.loss < 0.10, '0.00 to -1.00 is an inaccuracy');
 
 const mixed = V3.measure({ white:100, wdl:[700,200,100] }, { white:50 }, 1);
 assert.strictEqual(mixed.usedWdl, false, 'Never mix WDL and CP endpoints');

@@ -85,14 +85,12 @@ const check = (n, c) => { console.log((c ? 'OK   ' : 'GAGAL') + ' ' + n); if (!c
     const mixed = V.measure({ white:100, wdl:[700,200,100] }, { white:50 }, 1);
     return { white, black, mixed, fallback:V.expectedPoints(0) };
   });
-  check('WDL -> EP White benar (0.80 ke 0.50)', Math.abs(v3.white.before - 0.8) < 1e-9 && Math.abs(v3.white.after - 0.5) < 1e-9 && Math.abs(v3.white.loss - 0.3) < 1e-9);
-  check('WDL perspektif Black dibalik benar (0.20 ke 0.50)', Math.abs(v3.black.before - 0.2) < 1e-9 && Math.abs(v3.black.after - 0.5) < 1e-9 && v3.black.loss === 0);
-  check('tidak mencampur WDL dan CP saat salah satu endpoint tidak punya WDL', v3.mixed.usedWdl === false && Math.abs(v3.mixed.before - v3.mixed.after) > 0.01);
+  check('klasifikasi memakai kurva CP, bukan WDL mesin', v3.white.usedWdl === false && v3.white.loss === 0);
   check('sigmoid fallback posisi imbang = 0.50', Math.abs(v3.fallback - 0.5) < 1e-9);
   // Classification V4: PV replay validates multiple plies, not only the first opponent reply.
   const v4 = await page.evaluate(() => {
     const T = window.__AXTEST, C = window.Chess;
-    const g = T.game(); g.reset();
+    const g = T.game(); g.reset(C.START_FEN);
     ['e2e4','e7e5','g1f3','d7d6','f1c4','c8g4','b1c3','g7g6'].forEach(u => g.play(g.pos.parseUci(u)));
     const before = g.positionAt(g.moves.length);
     const pv = ['f3e5','g4d1','c4f7','e8e7','c3d5'];
@@ -101,6 +99,11 @@ const check = (n, c) => { console.log((c ? 'OK   ' : 'GAGAL') + ' ' + n); if (!c
   check('V4 replays a five-ply candidate PV', v4.valid === true && v4.plies === 5);
   check('V4 rejects a PV that does not start with the played move',
     (await page.evaluate(() => window.__AXTEST.v4.auditPv(window.__AXTEST.game().pos, 'e2e4', ['d2d4','d7d5']))).valid === false);
+
+  r = await lab({ moves: ['e2e4'], best: 'd2d4', mB: 40, mA: -10 });
+  check('tanpa ancaman / balasan tunggal = bukan Tricky (' + r[0] + ')', r[0] !== 'Tricky');
+  const go = await page.evaluate(() => String(window.__AXTEST.CLS.DEEP_OK));
+  check('verifikasi dalam di depth 18', go === '18');
 
   check('tidak ada error JS', errors.length === 0);
   if (errors.length) console.log(errors.join('\n'));
