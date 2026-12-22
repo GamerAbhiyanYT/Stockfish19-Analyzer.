@@ -89,6 +89,19 @@ const check = (n, c) => { console.log((c ? 'OK   ' : 'GAGAL') + ' ' + n); if (!c
   check('WDL perspektif Black dibalik benar (0.20 ke 0.50)', Math.abs(v3.black.before - 0.2) < 1e-9 && Math.abs(v3.black.after - 0.5) < 1e-9 && v3.black.loss === 0);
   check('tidak mencampur WDL dan CP saat salah satu endpoint tidak punya WDL', v3.mixed.usedWdl === false && Math.abs(v3.mixed.before - v3.mixed.after) > 0.01);
   check('sigmoid fallback posisi imbang = 0.50', Math.abs(v3.fallback - 0.5) < 1e-9);
+  // Classification V4: PV replay validates multiple plies, not only the first opponent reply.
+  const v4 = await page.evaluate(() => {
+    const T = window.__AXTEST, C = window.Chess;
+    const g = T.game(); g.reset();
+    ['e2e4','e7e5','g1f3','d7d6','f1c4','c8g4','b1c3','g7g6'].forEach(u => g.play(g.pos.parseUci(u)));
+    const before = g.positionAt(g.moves.length);
+    const pv = ['f3e5','g4d1','c4f7','e8e7','c3d5'];
+    return T.v4.auditPv(before, 'f3e5', pv);
+  });
+  check('V4 replays a five-ply candidate PV', v4.valid === true && v4.plies === 5);
+  check('V4 rejects a PV that does not start with the played move',
+    (await page.evaluate(() => window.__AXTEST.v4.auditPv(window.__AXTEST.game().pos, 'e2e4', ['d2d4','d7d5']))).valid === false);
+
   check('tidak ada error JS', errors.length === 0);
   if (errors.length) console.log(errors.join('\n'));
   await browser.close();
