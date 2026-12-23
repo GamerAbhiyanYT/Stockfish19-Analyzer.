@@ -952,73 +952,63 @@
   // solid    : evaluasi cukup dalam/diverifikasi. Brilliant & Great HANYA diberikan bila solid;
   //            bila belum, hasilnya sementara "Best" dengan penanda pending (diverifikasi lebih dalam).
   // Hasil: [label, simbol, kelas, pending]
+  // Selisih materi (kita - lawan) pada akhir PV, maksimal `plies` setengah langkah.
+  function pvSwing(before, pv, plies) {
+    var p = before.clone(), us = before.turn, start = matDiff(p, us), end = start;
+    for (var i = 0; i < Math.min((pv || []).length, plies); i++) {
+      var m = p.parseUci(pv[i]); if (!m) break;
+      p.make(m); end = matDiff(p, us);
+    }
+    return end - start;
+  }
+  // Kumpulkan fakta satu langkah, lalu serahkan ke ClassificationV5 (satu fungsi per label).
+  function gradeMove(before, uci, isBest, bestPv, moverBefore, moverAfter, moverSecond, index, solid, epMetrics) {
+    var em = epMetrics || {}, num = Number.isFinite;
+    var epB = num(em.before) ? em.before : expectedPoints(moverBefore);
+    var epA = num(em.after) ? em.after : expectedPoints(moverAfter);
+    var hasSecond = moverSecond !== null && moverSecond !== undefined;
+    var prev = index > 0 ? moveGrades[index - 1] : null;
+    var pv = bestPv || [], topPv = em.topPv || [];
+    function after() { var p = before.clone(), m = p.parseUci(uci); if (m) p.make(m); return p; }
+    return window.ClassificationV5.classify({
+      isBest: isBest, solid: solid, loss: isBest ? 0 : Math.max(0, epB - epA), epBefore: epB, epAfter: epA,
+      epSecond: num(em.second) ? em.second : hasSecond ? expectedPoints(moverSecond) : null,
+      cpBefore: moverBefore, cpAfter: moverAfter, cpSecond: hasSecond ? moverSecond : null,
+      gapCp: hasSecond ? Math.max(0, moverBefore - moverSecond) : null,
+      bestGapCp: num(em.bestGapCp) ? em.bestGapCp : 0, draw: em.draw || 0, allowsMate: !!em.allowsMate,
+      prevLoss: prev && prev.evidence ? prev.evidence.epLoss : 0,
+      legalCount: before.legalMoves().length, inCheck: before.inCheck(), recapture: isRecapture(index),
+      inBook: function () { return isBookMove(index, uci) && Math.abs(moverAfter) <= BOOK_MAX_CP && prevIsBookOrNone(index); },
+      sacrifice: function () {
+        if (leftEnPrise(before, uci)) return true;
+        var a = window.ClassificationV4.auditPv(before, uci, pv);
+        return !alreadyHanging(before) && !!(a.valid && a.sacrifice);
+      },
+      escapes: function () { return escapes(before, uci); },
+      givesCheck: function () { return givesCheck(before, uci); },
+      givesMate: function () { var p = after(); return p.inCheck() && !p.legalMoves().length; },
+      trap: function () { return em.onlyReply != null ? em.onlyReply : makesThreat(before, uci); },
+      hanging: function () {
+        var p = after(), best = 0;
+        for (var sq = 0; sq < 64; sq++) if (p.board[sq] && C.colorOf(p.board[sq]) === before.turn) best = Math.max(best, exchange(p, sq));
+        return best;
+      },
+      materialCollapse: function () {
+        var played = pvSwing(before, pv[0] === uci ? pv : [uci].concat(pv), 4);
+        return played <= -2 && pvSwing(before, topPv, 4) - played >= 2;
+      },
+      bestWinsMaterial: function () { return pvSwing(before, topPv, 4) > 0; },
+      bestForcing: function () {
+        var m = topPv[0] && before.parseUci(topPv[0]);
+        return !!m && (!!before.board[m.to] || givesCheck(before, topPv[0]));
+      }
+    });
+  }
   var BOOK_MAX_CP = 130;
   function prevIsBookOrNone(index) {
     if (index < 1) return true;
     var pg = gradeFor(index - 1);
     return !pg || pg.cls === 'book';
-  }
-  function gradeMove(before, uci, isBest, bestPv, moverBefore, moverAfter, moverSecond, index, solid, epMetrics) {
-    var epBefore = epMetrics && Number.isFinite(epMetrics.before) ? epMetrics.before : expectedPoints(moverBefore);
-    var epAfter = epMetrics && Number.isFinite(epMetrics.after) ? epMetrics.after : expectedPoints(moverAfter);
-    var wB = epBefore * 100, wA = epAfter * 100;
-    var loss = isBest ? 0 : Math.max(0, epBefore - epAfter), near = isBest || loss <= 0.02;
-    // Opening Classification is independent from engine loss and prior move labels.
-    // Book hanya untuk langkah teori yang wajar. Langkah yang membuat posisi menjadi menang/kalah telak
-    // (mis. pengorbanan Nxe5 di Damiano, +2.0) atau mengikuti langkah non-Book dinilai oleh mesin.
-    if (isBookMove(index, uci) && Math.abs(moverAfter) <= BOOK_MAX_CP && prevIsBookOrNone(index)) return ['Book', '▤', 'book'];
-    if (before.legalMoves().length === 1) return ['Forced', '↗', 'forced'];
-    var wS = epMetrics && Number.isFinite(epMetrics.second) ? epMetrics.second * 100 : ((moverSecond === null || moverSecond === undefined) ? null : wpOf(moverSecond));
-    var recap = isRecapture(index), pend = false;
-    // Mat: melewatkan mat = Miss; membiarkan diri di-mat = Mistake (sudah kalah) atau Blunder.
-    var mated = !isBest && moverBefore > -29000 && (moverAfter <= -29000 || !!(epMetrics && epMetrics.allowsMate));
-    if (mated || (!isBest && moverBefore >= 29000 && moverAfter < 29000)) {
-      var mr = !mated ? ['Miss', '×', 'miss'] : moverBefore < -500 ? ['Mistake', '?', 'mistake'] : ['Blunder', '??', 'blunder'];
-      mr.push(!solid);
-      return mr;
-    }
-    // Brilliant: langkah terbaik/hampir terbaik dengan pengorbanan nyata yang bertahan di PV,
-    // posisi sesudahnya tidak buruk, sebelumnya belum menang telak, dan bukan satu-satunya
-    // langkah yang "kebetulan" sama baiknya dengan alternatif.
-    var pvAudit = bestPv && window.ClassificationV4 ? window.ClassificationV4.auditPv(before, uci, bestPv) : null;
-    var sacrifice = leftEnPrise(before, uci) ||
-      (!alreadyHanging(before) && !!(pvAudit && pvAudit.valid && pvAudit.sacrifice));
-    // "Sudah menang telak" dinilai dari langkah ALTERNATIF: bila tanpa pengorbanan pun pasti menang, bukan Brilliant.
-    if (near && !before.inCheck() && wA >= 50 && !recap && (wS === null || wS < 97.5) && sacrifice) {
-      if (solid) return ['Brilliant', '!!', 'brilliant'];
-      pend = true;
-    }
-    // Great: langkah terbaik yang kritis — mengubah kalah menjadi imbang / imbang menjadi menang,
-    // atau satu-satunya langkah yang mempertahankan posisi. Bukan rekaptur biasa, bukan posisi menang telak.
-    if (isBest && wS !== null && !recap && wB < 90 && !escapes(before, uci)) {
-      var gap = wA - wS;
-      if ((zone(wS) < zone(wA) && gap >= 12) || (gap >= 20 && wA >= 30)) {
-        if (solid) return ['Great', '!', 'great'];
-        pend = true;
-      }
-    }
-    var out;
-    if (isBest) out = ['Best', '★', 'best'];
-    else {
-      var pg = index > 0 ? gradeFor(index - 1) : null;
-      if (pg && (pg.cls === 'mistake' || pg.cls === 'blunder') && wB >= 65 && wA <= 65 && loss > 0.05)
-        out = ['Miss', '×', 'miss'];
-      else if (loss > 0.02 && loss <= 0.10 && epAfter >= 0.30 && !givesCheck(before, uci) &&
-          (epMetrics && epMetrics.onlyReply != null ? epMetrics.onlyReply : makesThreat(before, uci))) out = ['Tricky', '!?', 'tricky'];
-      else if (loss <= 0.02) out = ['Excellent', '✓', 'excellent'];
-      else if (loss <= 0.05) out = ['Good', '✓', 'good'];
-      else {
-        // Tabel Expected Points: <=0.10 Inaccuracy, <=0.20 Mistake, selebihnya Blunder. Batas keparahan bila
-        // posisi masih jelas menang sesudah langkah (menghindari "blunder" palsu saat +9 menjadi +6):
-        // EP sesudah >=0.90 -> paling buruk Good, >=0.80 -> Inaccuracy, >=0.65 -> Mistake.
-        var cap = epAfter >= 0.90 ? 2 : epAfter >= 0.80 ? 3 : epAfter >= 0.65 ? 4 : 5;
-        var lvl = Math.min(loss <= 0.10 ? 3 : loss <= 0.20 ? 4 : 5, cap);
-        out = lvl === 2 ? ['Good', '✓', 'good'] : lvl === 3 ? ['Inaccuracy', '?!', 'inaccuracy'] :
-          lvl === 4 ? ['Mistake', '?', 'mistake'] : ['Blunder', '??', 'blunder'];
-      }
-    }
-    out.push(pend);
-    return out;
   }
   // SUMBER TUNGGAL: baris laporan Review diambil dari klasifikasi cache (moveGrades) yang sama dengan badge di
   // papan, daftar Langkah, dan Live Analysis. Review hanya menambah evaluasi ke cache; tidak punya rumus sendiri.
@@ -1120,6 +1110,9 @@
     if (isBest) metrics.after = metrics.before;
     metrics.onlyReply = onlyGoodReply(before, uci, b);
     metrics.allowsMate = b.white * sg <= -29000;
+    metrics.topPv = a.pv || [];
+    metrics.draw = a.wdl ? a.wdl[1] : 0;
+    metrics.bestGapCp = bestOther > -Infinity && !isBest ? Math.max(0, mB - mS) : 0;
     var res = gradeMove(before, uci, isBest, candidatePv, mB, mA, mS, i, solid, metrics);
     // Kesalahan berat dari evaluasi yang belum diverifikasi dalam sering keliru (taktik jauh / mat yang baru
     // terlihat di depth tinggi, atau depth kedua posisi tidak sama). Tampilkan sementara paling berat
