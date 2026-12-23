@@ -29,7 +29,9 @@ const check = (n, c) => { console.log((c ? 'OK   ' : 'GAGAL') + ' ' + n); if (!c
   r = await lab({ moves: ['a2a3'], best: 'e2e4', mB: 900, mA: 450, mS: null });       // +9 -> +4.5 (masih menang jelas)
   check('menang telak -> masih menang: bukan Blunder (' + r[0] + ')', r[0] !== 'Blunder' && r[0] !== 'Mistake');
   r = await lab({ moves: ['a2a3'], best: 'e2e4', mB: 50, mA: -350 });
-  check('+0.5 -> -3.5 = Blunder (' + r[0] + ')', r[0] === 'Blunder');
+  check('+0.5 -> -3.5 tanpa bidak bisa direbut = Mistake (' + r[0] + ')', r[0] === 'Mistake');
+  r = await lab({ moves: ['a2a3'], best: 'e2e4', mB: 50, mA: -900 });
+  check('+0.5 -> -9 = Blunder (' + r[0] + ')', r[0] === 'Blunder');
   r = await lab({ moves: ['a2a3'], best: 'e2e4', mB: 50, mA: -120 });
   check('+0.5 -> -1.2 = Mistake/Inaccuracy (' + r[0] + ')', ['Mistake', 'Inaccuracy'].includes(r[0]));
   r = await lab({ moves: ['e2e4'], best: 'e2e4', mB: 30, mA: 30, mS: 10 });
@@ -69,7 +71,7 @@ const check = (n, c) => { console.log((c ? 'OK   ' : 'GAGAL') + ' ' + n); if (!c
   // Tabel kehilangan "expected points" sesuai spesifikasi (dari posisi imbang 0.00):
   //   Excellent 0.00-0.02, Good 0.02-0.05, Inaccuracy 0.05-0.10, Mistake 0.10-0.20, Blunder > 0.20
   const table = [[0, 'Best'], [-10, 'Excellent'], [-25, 'Good'], [-45, 'Good'], [-60, 'Inaccuracy'], [-95, 'Inaccuracy'],
-    [-125, 'Mistake'], [-200, 'Mistake'], [-250, 'Blunder'], [-600, 'Blunder']];
+    [-125, 'Mistake'], [-200, 'Mistake'], [-250, 'Mistake'], [-600, 'Blunder']];  // -250 tanpa bidak bisa direbut = Mistake (aturan chesslens)
   for (const [cp, want] of table) {
     const got = (await lab({ moves: ['a2a3'], best: cp === 0 ? 'a2a3' : 'e2e4', mB: 0, mA: cp }))[0];
     const loss = await page.evaluate((cp) => (0.5 - 1 / (1 + Math.exp(-cp / 240))).toFixed(3), cp);
