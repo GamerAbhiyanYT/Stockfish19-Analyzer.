@@ -238,7 +238,7 @@
     multipv: 4, threads: Math.min(4, Math.max(1, cores)), hash: 256, soundEnabled: true, soundVolume: 62, animate: true, animSpeed: 'normal',
     limitMode: 'depth', limitDepth: 18, limitTime: 3600, reviewDepth: 18,
     play: { on: false, clock: 0, color: 'w', limitStrength: true, elo: 1500, skill: 10, mode: 'time', time: 1000, depth: 10 },
-    opts: {}, flip: false, userPov: true, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', moveClassification: true, liveAnalysis: true, hideBrilliant: false, hideGreat: false, hideBook: false
+    opts: {}, flip: false, userPov: true, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', moveClassification: true, liveAnalysis: true, hideBrilliant: false, hideGreat: false, hideTricky: false, hideBook: false
   };
   var S = (function () {
     var saved = store.get('settings', {}) || {}, s = JSON.parse(JSON.stringify(DEF)), k;
@@ -423,7 +423,7 @@
     return null;
   }
   function gradeHidden(g) {
-    return (g.cls === 'brilliant' && S.hideBrilliant) || (g.cls === 'great' && S.hideGreat) || (g.cls === 'book' && S.hideBook);
+    return (g.cls === 'brilliant' && S.hideBrilliant) || (g.cls === 'great' && S.hideGreat) || (g.cls === 'tricky' && S.hideTricky) || (g.cls === 'book' && S.hideBook);
   }
 
   function sqFromPoint(x, y) {
@@ -1100,7 +1100,7 @@
     if (bestOther > -Infinity) mS = bestOther;
     var isBest = uci === a.best;
     if (isBest) mA = mB;
-    if (!isBest && candidate && expectedPoints(mA) >= expectedPoints(mB) - 0.003) isBest = true;
+    if (!isBest && candidate && expectedPoints(mA) >= expectedPoints(mB)) isBest = true;   // Best = peringkat #1 (atau skor identik), tanpa toleransi
     var candidatePv = candidate && candidate.pv && candidate.pv.length ? candidate.pv : (isBest ? a.pv : null);
     var solid = isDeepRec(a) && (isDeepRec(b) || isBest);
     // WDL dan skor CP disatukan pada perspektif pemain yang melangkah. Bila WDL tidak
@@ -1123,6 +1123,18 @@
         candidateGapCp:bestOther > -Infinity ? Math.max(0, mB - bestOther) : null, depth:Math.min(a.depth || 0, b.depth || 0), usedNativeWdl:!!metrics.usedWdl } };
   }
 
+  // Kegagalan klasifikasi TIDAK BOLEH mematikan Live Analysis / panah. Catat ke Console, beri tahu sekali.
+  var clsFaultShown = false;
+  function clsFault(e) {
+    var msg = (e && e.message) ? e.message : String(e);
+    try { conPush('err', 'Classification error: ' + msg); } catch (x) { /* abaikan */ }
+    if (!clsFaultShown) {
+      clsFaultShown = true;
+      var miss = ['ClassificationV3', 'ClassificationV4', 'ClassificationV5'].filter(function (n) { return !window[n]; });
+      toast(miss.length ? tr('Missing file: {f}. Upload it to the www folder.', { f: miss.map(function (n) { return n.replace('Classification', 'classification-').toLowerCase() + '.js'; }).join(', ') })
+        : tr('Move classification error (analysis continues): {m}', { m: msg }), 7000);
+    }
+  }
   function regradePly(i, all) {
     var a = cacheRec(i), b = cacheRec(i + 1);
     if (!a || !b || !recOk(a) || !recOk(b)) return false;
@@ -1130,7 +1142,8 @@
     var sig = [a.depth, a.deep ? 1 : 0, a.best, JSON.stringify((a.alternatives || []).map(function (x) { return [x.move, x.white, x.wdl, x.depth]; })), JSON.stringify(a.playedCandidate || null), a.wdl, b.depth, b.deep ? 1 : 0, b.white, b.wdl,
       JSON.stringify((b.alternatives || []).map(function (x) { return [x.move, x.white]; }))].join(',');
     if (old && old.key === key && old.sig === sig) return false;     // tidak ada yang berubah
-    var g = gradeFromRecs(i, a, b);
+    var g;
+    try { g = gradeFromRecs(i, a, b); } catch (e) { clsFault(e); return false; }
     moveGrades[i] = { sig: sig, key: key, index: i, uci: game.moves[i].uci, label: g.res[0], symbol: g.res[1], cls: g.res[2], pending: !!g.res[3], verified: g.solid,
       best: a.best, loss: g.lossCp, lossWp: g.lossWp, evidence:g.evidence };
     return !old || old.key !== key || old.cls !== g.res[2] || old.pending !== !!g.res[3];
@@ -1308,7 +1321,7 @@
     wrap.appendChild(svg);
     review.rows.forEach(function (r) {
       var col = DOT_COLORS[r.cls];
-      if (!col || (r.cls === 'brilliant' && S.hideBrilliant) || (r.cls === 'great' && S.hideGreat)) return;
+      if (!col || (r.cls === 'brilliant' && S.hideBrilliant) || (r.cls === 'great' && S.hideGreat) || (r.cls === 'tricky' && S.hideTricky)) return;
       var i = r.index + 1;                                   // posisi SESUDAH langkah ini
       if (i > n) return;
       var dot = h('i', 'eg-dot');
@@ -1392,7 +1405,7 @@
     renderReviewReport(box);
     var summary = h('div', 'review-summary');
     ['Brilliant','Great','Tricky','Best','Excellent','Good','Book','Forced','Inaccuracy','Mistake','Miss','Blunder'].forEach(function (name) {
-      if ((name === 'Brilliant' && S.hideBrilliant) || (name === 'Great' && S.hideGreat) || (name === 'Book' && S.hideBook)) return;
+      if ((name === 'Brilliant' && S.hideBrilliant) || (name === 'Great' && S.hideGreat) || (name === 'Tricky' && S.hideTricky) || (name === 'Book' && S.hideBook)) return;
       if (counts[name]) summary.appendChild(h('span', 'review-pill ' + name.toLowerCase(), name + ' ' + counts[name]));
     });
     box.appendChild(summary);
@@ -1401,7 +1414,7 @@
       row.type = 'button';
       row.appendChild(h('span', 'review-number', String(Math.floor(r.index / 2) + game.start.full) + (r.index % 2 ? '…' : '.')));
       row.appendChild(h('strong', 'review-san', move.san));
-      var hiddenGrade = (r.cls === 'brilliant' && S.hideBrilliant) || (r.cls === 'great' && S.hideGreat) || (r.cls === 'book' && S.hideBook);
+      var hiddenGrade = (r.cls === 'brilliant' && S.hideBrilliant) || (r.cls === 'great' && S.hideGreat) || (r.cls === 'tricky' && S.hideTricky) || (r.cls === 'book' && S.hideBook);
       var badge = hiddenGrade ? null : feedbackNode(r.cls); if (badge) row.appendChild(badge);
       row.appendChild(h('span', 'review-grade', r.label));
       row.appendChild(h('span', 'review-loss', r.loss === null ? '—' : Math.round(r.loss) + ' cp'));
@@ -1520,7 +1533,7 @@
       }
       // Salin ke cache evaluasi (dasar klasifikasi), lalu beri kesempatan antrean klasifikasi
       // begitu Live Analysis posisi ini sudah matang.
-      liveToCache(job);
+      try { liveToCache(job); } catch (e) { clsFault(e); }
       if (!job.readyFired && an.depth >= CLS.LIVE_READY) { job.readyFired = true; clsKick(); }
       scheduleLines();
     }
@@ -1596,6 +1609,13 @@
       })(ln, an.job);
       box.appendChild(row);
     }
+    var gn = $('#gradeNote'), gg = S.moveClassification && game.index > 0 ? gradeFor(game.index - 1) : null,
+      ds = gg && window.ClassificationV5 && window.ClassificationV5.describe ? window.ClassificationV5.describe(gg.cls, window.I18N && I18N.getLang()) : null;
+    if (ds) {
+      gn.hidden = false; gn.textContent = '';
+      var gb = h('b', '', game.moves[game.index - 1].san + ' — ' + tr(ds.label) + (gg.pending ? '…' : '')); gb.style.color = ds.color;
+      gn.appendChild(gb); gn.appendChild(document.createTextNode(' · ' + ds.comment));
+    } else gn.hidden = true;
     var hint = $('#hint');
     if (!engineReady) hint.textContent = eng && eng.state === 'dead' ? tr('Engine stopped. Close and reopen the app.') : tr('Waiting for the engine…');
     else if (game.status()) hint.textContent = tr('Game over — nothing to analyze.');
@@ -1671,7 +1691,7 @@
 
   function onBestMove(job, mv, ponder, cancelled) {
     if (job.type === 'cls') {
-      clsStore(job, !cancelled);
+      try { clsStore(job, !cancelled); } catch (e) { clsFault(e); }
       lastClsEnd = Date.now();
       if (review.done) { rebuildReviewRows(); renderReview(); }
       if (cancelled) refreshUi(); else scheduleEngine();   // dibatalkan = job lain sudah menunggu giliran
@@ -2109,6 +2129,7 @@
     sV.appendChild(field(tr('Arrow mode'), tr('Top Continuation = the next best move · Top Alternative = the best move in the previous position'), mkSelect([['continuation',tr('Top Continuation')],['alternative',tr('Top Alternative')]], S.arrowMode, function(v){S.arrowMode=v;settingChanged(true);})));
     sV.appendChild(field(tr('Hide Brilliant'), tr('Only hides the badge, not the evaluation'), mkSwitch(S.hideBrilliant, function(v){S.hideBrilliant=v;saveSettings();renderBoard();renderReview();})));
     sV.appendChild(field(tr('Hide Great'), tr('Only hides the badge, not the evaluation'), mkSwitch(S.hideGreat, function(v){S.hideGreat=v;saveSettings();renderBoard();renderReview();})));
+    sV.appendChild(field(tr('Hide Tricky'), tr('Only hides the badge, not the evaluation'), mkSwitch(S.hideTricky, function(v){S.hideTricky=v;saveSettings();renderBoard();renderReview();})));
     sV.appendChild(field(tr('Hide Book'), tr('Only hides the badge, not the evaluation'), mkSwitch(S.hideBook, function(v){S.hideBook=v;saveSettings();renderBoard();renderReview();})));
     sV.appendChild(field(tr('Board coordinates'), null, mkSwitch(S.coords, function (v) { S.coords = v; saveSettings(); layoutBoard(); renderBoard(); })));
     sV.appendChild(h('div','small muted',tr('Pieces use the images from the asset pack you provided.')));
@@ -2217,7 +2238,7 @@
 
   /* ----------------------------------------------------- hubungan native */
   function makeController() {
-    eng = new U.Controller({ send: function (c) { if (A) A.send(c); } }, {
+    eng = new U.Controller({ send: function (c) { return A ? A.send(c) : undefined; } }, {
       onLog: function (dir, line) { conPush(dir === '>' ? 'out' : 'in', dir + ' ' + line); },
       onInfo: onInfo,
       onBestMove: onBestMove,
