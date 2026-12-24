@@ -2261,15 +2261,33 @@
     });
   }
 
+  var nativeBootFinished = false;
+  window.onNativeProgress = function (info) {
+    if (typeof info === 'string') { try { info = JSON.parse(info); } catch (e) { info = { stage: info }; } }
+    var stage = info && info.stage ? String(info.stage) : tr('Preparing engine…');
+    setChip('warn', stage);
+    conPush('out', '[startup] ' + stage);
+  };
   window.onNativeReady = function (info) {
+    nativeBootFinished = true;
+    conPush('out', '[startup] Native initialization callback received.');
     if (typeof info === 'string') { try { info = JSON.parse(info); } catch (e) { info = { ok: false, error: tr('Startup data is corrupted') }; } }
-    if (!info.ok) { setChip('bad', tr('Engine failed to start')); $('#engVersion').textContent = info.error || ''; $('#hint').textContent = info.error || tr('The engine failed to start.'); return; }
+    if (!info.ok) { conPush('err', '[startup] ' + (info.error || tr('The engine failed to start.'))); setChip('bad', tr('Engine failed to start')); $('#engVersion').textContent = info.error || ''; $('#hint').textContent = info.error || tr('The engine failed to start.'); return; }
     netInfo = info.net;
     refreshNets();
     if (info.crashedNet) toast(tr('Network "{n}" made the engine stop, so it was deleted. Reverted to the built-in network.', { n: info.crashedNet }), 7000);
     if (!netInfo || !netInfo.path) { setChip('bad', tr('NNUE network missing')); $('#hint').textContent = tr('NNUE network file not found. Import it from the Settings tab.'); return; }
     makeController();
     eng.boot(netInfo.path);
+    // Jangan biarkan kegagalan handshake UCI terlihat sebagai loading tanpa batas.
+    setTimeout(function () {
+      if (!engineReady && eng && eng.state === 'booting') {
+        var msg = tr('Stockfish did not respond to the UCI startup handshake within 60 seconds.');
+        conPush('err', '[startup] ' + msg);
+        setChip('bad', tr('Engine startup timed out'));
+        $('#hint').textContent = msg;
+      }
+    }, 60000);
   };
   window.onEngineLines = function (lines) {
     if (!eng) return;
@@ -2294,6 +2312,18 @@
   layoutBoard();
   renderBoard(); renderMoves(); renderStatus(); renderLines();
   renderEngineSettings();
-  if (A) A.init();
+  if (A) {
+    setChip('warn', tr('Preparing engine…'));
+    conPush('out', '[startup] Requesting native engine initialization.');
+    A.init();
+    setTimeout(function () {
+      if (!nativeBootFinished && !eng) {
+        var msg = tr('Android did not finish native engine initialization within 60 seconds. Check the last [startup] entry in Console.');
+        conPush('err', '[startup] ' + msg);
+        setChip('bad', tr('Engine initialization timed out'));
+        $('#hint').textContent = msg;
+      }
+    }, 60000);
+  }
   else { setChip('bad', tr('Preview (no engine)')); $('#engVersion').textContent = tr('opened in a browser'); }
 })();
