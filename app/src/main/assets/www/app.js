@@ -1609,7 +1609,9 @@
       })(ln, an.job);
       box.appendChild(row);
     }
-    var gn = $('#gradeNote'), gg = S.moveClassification && game.index > 0 ? gradeFor(game.index - 1) : null,
+    var gn = $('#gradeNote');
+    if (!gn) { gn = h('div', 'small'); gn.id = 'gradeNote'; gn.hidden = true; var hh = $('#hint'); if (hh && hh.parentNode) hh.parentNode.insertBefore(gn, hh); }
+    var gg = S.moveClassification && game.index > 0 ? gradeFor(game.index - 1) : null,
       ds = gg && window.ClassificationV5 && window.ClassificationV5.describe ? window.ClassificationV5.describe(gg.cls, window.I18N && I18N.getLang()) : null;
     if (ds) {
       gn.hidden = false; gn.textContent = '';
@@ -2309,9 +2311,9 @@
     cache: function () { return evalCache; }, openingAt: openingAt, isBookMove: isBookMove, grades: function () { return moveGrades; }, CLS: CLS, regradeAll: regradeAll, keyAt: keyAt };
 
   /* --------------------------------------------------------------- mulai */
-  layoutBoard();
-  renderBoard(); renderMoves(); renderStatus(); renderLines();
-  renderEngineSettings();
+  [layoutBoard, renderBoard, renderMoves, renderStatus, renderLines, renderEngineSettings].forEach(function (fn) {
+    try { fn(); } catch (e) { try { conPush('err', '[startup] ' + fn.name + ': ' + (e && e.message)); } catch (x) { /* abaikan */ } }
+  });
   if (A) {
     setChip('warn', tr('Preparing engine…'));
     conPush('out', '[startup] Requesting native engine initialization.');
