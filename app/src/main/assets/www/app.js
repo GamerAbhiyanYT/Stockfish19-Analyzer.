@@ -238,7 +238,7 @@
     multipv: 4, threads: Math.min(4, Math.max(1, cores)), hash: 256, soundEnabled: true, soundVolume: 62, animate: true, animSpeed: 'normal',
     limitMode: 'depth', limitDepth: 18, limitTime: 3600, reviewDepth: 18,
     play: { on: false, clock: 0, color: 'w', limitStrength: true, elo: 1500, skill: 10, mode: 'time', time: 1000, depth: 10 },
-    opts: {}, flip: false, userPov: true, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', moveClassification: true, liveAnalysis: true, hideBrilliant: false, hideGreat: false, hideBook: false
+    opts: {}, flip: false, userPov: true, arrows: true, arrowMode: 'continuation', coords: true, pieces: 'images', moveClassification: true, liveAnalysis: true, hideBrilliant: false, hideGreat: false, hideTricky: false, hideBook: false
   };
   var S = (function () {
     var saved = store.get('settings', {}) || {}, s = JSON.parse(JSON.stringify(DEF)), k;
@@ -357,6 +357,7 @@
   }
 
   function renderBoard() {
+    try { renderCoachCard(); } catch (e) { /* kartu opsional */ }
     var pos = game.pos, last = game.index > 0 ? game.moves[game.index - 1] : null;
     var chk = pos.inCheck() ? kingSquare(pos, pos.turn) : -1;
     var dests = {};
@@ -423,7 +424,7 @@
     return null;
   }
   function gradeHidden(g) {
-    return (g.cls === 'brilliant' && S.hideBrilliant) || (g.cls === 'great' && S.hideGreat) || (g.cls === 'book' && S.hideBook);
+    return (g.cls === 'brilliant' && S.hideBrilliant) || (g.cls === 'great' && S.hideGreat) || (g.cls === 'tricky' && S.hideTricky) || (g.cls === 'book' && S.hideBook);
   }
 
   function sqFromPoint(x, y) {
@@ -985,6 +986,10 @@
         return !alreadyHanging(before) && !!(a.valid && a.sacrifice);
       },
       escapes: function () { return escapes(before, uci); },
+      retreat: function () {
+        var m = before.parseUci(uci), pc = m && before.board[m.from]; if (!pc || C.typeOf(pc) === C.P || before.board[m.to]) return false;
+        return before.turn === 0 ? (m.to >> 3) < (m.from >> 3) : (m.to >> 3) > (m.from >> 3);
+      },
       givesCheck: function () { return givesCheck(before, uci); },
       givesMate: function () { var p = after(); return p.inCheck() && !p.legalMoves().length; },
       trap: function () { return em.onlyReply != null ? em.onlyReply : makesThreat(before, uci); },
@@ -1100,7 +1105,7 @@
     if (bestOther > -Infinity) mS = bestOther;
     var isBest = uci === a.best;
     if (isBest) mA = mB;
-    if (!isBest && candidate && expectedPoints(mA) >= expectedPoints(mB) - 0.003) isBest = true;
+    if (!isBest && candidate && expectedPoints(mA) >= expectedPoints(mB)) isBest = true;   // Best = peringkat #1 (atau skor identik), tanpa toleransi
     var candidatePv = candidate && candidate.pv && candidate.pv.length ? candidate.pv : (isBest ? a.pv : null);
     var solid = isDeepRec(a) && (isDeepRec(b) || isBest);
     // WDL dan skor CP disatukan pada perspektif pemain yang melangkah. Bila WDL tidak
@@ -1123,6 +1128,18 @@
         candidateGapCp:bestOther > -Infinity ? Math.max(0, mB - bestOther) : null, depth:Math.min(a.depth || 0, b.depth || 0), usedNativeWdl:!!metrics.usedWdl } };
   }
 
+  // Kegagalan klasifikasi TIDAK BOLEH mematikan Live Analysis / panah. Catat ke Console, beri tahu sekali.
+  var clsFaultShown = false;
+  function clsFault(e) {
+    var msg = (e && e.message) ? e.message : String(e);
+    try { conPush('err', 'Classification error: ' + msg); } catch (x) { /* abaikan */ }
+    if (!clsFaultShown) {
+      clsFaultShown = true;
+      var miss = ['ClassificationV3', 'ClassificationV4', 'ClassificationV5'].filter(function (n) { return !window[n]; });
+      toast(miss.length ? tr('Missing file: {f}. Upload it to the www folder.', { f: miss.map(function (n) { return n.replace('Classification', 'classification-').toLowerCase() + '.js'; }).join(', ') })
+        : tr('Move classification error (analysis continues): {m}', { m: msg }), 7000);
+    }
+  }
   function regradePly(i, all) {
     var a = cacheRec(i), b = cacheRec(i + 1);
     if (!a || !b || !recOk(a) || !recOk(b)) return false;
@@ -1130,7 +1147,8 @@
     var sig = [a.depth, a.deep ? 1 : 0, a.best, JSON.stringify((a.alternatives || []).map(function (x) { return [x.move, x.white, x.wdl, x.depth]; })), JSON.stringify(a.playedCandidate || null), a.wdl, b.depth, b.deep ? 1 : 0, b.white, b.wdl,
       JSON.stringify((b.alternatives || []).map(function (x) { return [x.move, x.white]; }))].join(',');
     if (old && old.key === key && old.sig === sig) return false;     // tidak ada yang berubah
-    var g = gradeFromRecs(i, a, b);
+    var g;
+    try { g = gradeFromRecs(i, a, b); } catch (e) { clsFault(e); return false; }
     moveGrades[i] = { sig: sig, key: key, index: i, uci: game.moves[i].uci, label: g.res[0], symbol: g.res[1], cls: g.res[2], pending: !!g.res[3], verified: g.solid,
       best: a.best, loss: g.lossCp, lossWp: g.lossWp, evidence:g.evidence };
     return !old || old.key !== key || old.cls !== g.res[2] || old.pending !== !!g.res[3];
@@ -1308,7 +1326,7 @@
     wrap.appendChild(svg);
     review.rows.forEach(function (r) {
       var col = DOT_COLORS[r.cls];
-      if (!col || (r.cls === 'brilliant' && S.hideBrilliant) || (r.cls === 'great' && S.hideGreat)) return;
+      if (!col || (r.cls === 'brilliant' && S.hideBrilliant) || (r.cls === 'great' && S.hideGreat) || (r.cls === 'tricky' && S.hideTricky)) return;
       var i = r.index + 1;                                   // posisi SESUDAH langkah ini
       if (i > n) return;
       var dot = h('i', 'eg-dot');
@@ -1322,6 +1340,33 @@
       game.goto(Math.round(clamp((e.clientX - rc.left) / rc.width, 0, 1) * n)); afterChange();
     };
     return wrap;
+  }
+
+  // Kartu Coach di ATAS papan: ikon klasifikasi + langkah + alasan + saran (langkah terbaik / sanggahan lawan).
+  function renderCoachCard() {
+    var cc = $('#coachCard');
+    if (!cc) { cc = h('div', ''); cc.id = 'coachCard'; cc.hidden = true; var st = $('#stage'), ab = $('#boardArea'); if (st && ab) st.insertBefore(cc, ab); else return; }
+    var i = game.index - 1, gg = S.moveClassification && i >= 0 ? gradeFor(i) : null, V = window.ClassificationV5,
+      ds = gg && V && V.describe ? V.describe(gg.cls, window.I18N && I18N.getLang()) : null;
+    if (!ds || gradeHidden(gg)) { cc.hidden = true; return; }
+    var en = !(window.I18N && I18N.getLang() === 'id'), lines = [];
+    try {
+      var before = game.positionAt(i), bestUci = gg.best && gg.best !== game.moves[i].uci ? gg.best : null;
+      if (bestUci && ['inaccuracy', 'mistake', 'miss', 'blunder', 'good', 'tricky'].indexOf(gg.cls) >= 0) {
+        var bm = before.parseUci(bestUci);
+        if (bm) lines.push((en ? 'Best was ' : 'Terbaik: ') + before.san(bm, before.legalMoves()));
+      }
+      if (['tricky', 'mistake', 'blunder'].indexOf(gg.cls) >= 0) {
+        var nr = cacheRec(i + 1), after = game.positionAt(i + 1);
+        if (nr && nr.best) { var rm = after.parseUci(nr.best); if (rm) lines.push((en ? 'Opponent’s best reply: ' : 'Balasan terbaik lawan: ') + after.san(rm, after.legalMoves())); }
+      }
+    } catch (e) { /* saran opsional */ }
+    cc.hidden = false; cc.textContent = ''; cc.style.borderLeftColor = ds.color;
+    var ic = h('span', 'cc-ic'); ic.appendChild(badgeFor(gg.cls)); cc.appendChild(ic);
+    var tx = h('div', 'cc-tx'), hd = h('b', '', game.moves[i].san + ' — ' + tr(ds.label) + (gg.pending ? '…' : '')); hd.style.color = ds.color;
+    tx.appendChild(hd); tx.appendChild(h('div', 'cc-msg', ds.comment));
+    if (lines.length) tx.appendChild(h('div', 'cc-adv', lines.join(' · ')));
+    cc.appendChild(tx);
   }
   function badgeFor(cls) {
     var b = feedbackNode(cls);
@@ -1392,7 +1437,7 @@
     renderReviewReport(box);
     var summary = h('div', 'review-summary');
     ['Brilliant','Great','Tricky','Best','Excellent','Good','Book','Forced','Inaccuracy','Mistake','Miss','Blunder'].forEach(function (name) {
-      if ((name === 'Brilliant' && S.hideBrilliant) || (name === 'Great' && S.hideGreat) || (name === 'Book' && S.hideBook)) return;
+      if ((name === 'Brilliant' && S.hideBrilliant) || (name === 'Great' && S.hideGreat) || (name === 'Tricky' && S.hideTricky) || (name === 'Book' && S.hideBook)) return;
       if (counts[name]) summary.appendChild(h('span', 'review-pill ' + name.toLowerCase(), name + ' ' + counts[name]));
     });
     box.appendChild(summary);
@@ -1401,7 +1446,7 @@
       row.type = 'button';
       row.appendChild(h('span', 'review-number', String(Math.floor(r.index / 2) + game.start.full) + (r.index % 2 ? '…' : '.')));
       row.appendChild(h('strong', 'review-san', move.san));
-      var hiddenGrade = (r.cls === 'brilliant' && S.hideBrilliant) || (r.cls === 'great' && S.hideGreat) || (r.cls === 'book' && S.hideBook);
+      var hiddenGrade = (r.cls === 'brilliant' && S.hideBrilliant) || (r.cls === 'great' && S.hideGreat) || (r.cls === 'tricky' && S.hideTricky) || (r.cls === 'book' && S.hideBook);
       var badge = hiddenGrade ? null : feedbackNode(r.cls); if (badge) row.appendChild(badge);
       row.appendChild(h('span', 'review-grade', r.label));
       row.appendChild(h('span', 'review-loss', r.loss === null ? '—' : Math.round(r.loss) + ' cp'));
@@ -1520,7 +1565,7 @@
       }
       // Salin ke cache evaluasi (dasar klasifikasi), lalu beri kesempatan antrean klasifikasi
       // begitu Live Analysis posisi ini sudah matang.
-      liveToCache(job);
+      try { liveToCache(job); } catch (e) { clsFault(e); }
       if (!job.readyFired && an.depth >= CLS.LIVE_READY) { job.readyFired = true; clsKick(); }
       scheduleLines();
     }
@@ -1596,6 +1641,7 @@
       })(ln, an.job);
       box.appendChild(row);
     }
+    renderCoachCard();
     var hint = $('#hint');
     if (!engineReady) hint.textContent = eng && eng.state === 'dead' ? tr('Engine stopped. Close and reopen the app.') : tr('Waiting for the engine…');
     else if (game.status()) hint.textContent = tr('Game over — nothing to analyze.');
@@ -1671,7 +1717,7 @@
 
   function onBestMove(job, mv, ponder, cancelled) {
     if (job.type === 'cls') {
-      clsStore(job, !cancelled);
+      try { clsStore(job, !cancelled); } catch (e) { clsFault(e); }
       lastClsEnd = Date.now();
       if (review.done) { rebuildReviewRows(); renderReview(); }
       if (cancelled) refreshUi(); else scheduleEngine();   // dibatalkan = job lain sudah menunggu giliran
@@ -2109,6 +2155,7 @@
     sV.appendChild(field(tr('Arrow mode'), tr('Top Continuation = the next best move · Top Alternative = the best move in the previous position'), mkSelect([['continuation',tr('Top Continuation')],['alternative',tr('Top Alternative')]], S.arrowMode, function(v){S.arrowMode=v;settingChanged(true);})));
     sV.appendChild(field(tr('Hide Brilliant'), tr('Only hides the badge, not the evaluation'), mkSwitch(S.hideBrilliant, function(v){S.hideBrilliant=v;saveSettings();renderBoard();renderReview();})));
     sV.appendChild(field(tr('Hide Great'), tr('Only hides the badge, not the evaluation'), mkSwitch(S.hideGreat, function(v){S.hideGreat=v;saveSettings();renderBoard();renderReview();})));
+    sV.appendChild(field(tr('Hide Tricky'), tr('Only hides the badge, not the evaluation'), mkSwitch(S.hideTricky, function(v){S.hideTricky=v;saveSettings();renderBoard();renderReview();})));
     sV.appendChild(field(tr('Hide Book'), tr('Only hides the badge, not the evaluation'), mkSwitch(S.hideBook, function(v){S.hideBook=v;saveSettings();renderBoard();renderReview();})));
     sV.appendChild(field(tr('Board coordinates'), null, mkSwitch(S.coords, function (v) { S.coords = v; saveSettings(); layoutBoard(); renderBoard(); })));
     sV.appendChild(h('div','small muted',tr('Pieces use the images from the asset pack you provided.')));
@@ -2217,7 +2264,7 @@
 
   /* ----------------------------------------------------- hubungan native */
   function makeController() {
-    eng = new U.Controller({ send: function (c) { if (A) A.send(c); } }, {
+    eng = new U.Controller({ send: function (c) { return A ? A.send(c) : undefined; } }, {
       onLog: function (dir, line) { conPush(dir === '>' ? 'out' : 'in', dir + ' ' + line); },
       onInfo: onInfo,
       onBestMove: onBestMove,
@@ -2240,15 +2287,33 @@
     });
   }
 
+  var nativeBootFinished = false;
+  window.onNativeProgress = function (info) {
+    if (typeof info === 'string') { try { info = JSON.parse(info); } catch (e) { info = { stage: info }; } }
+    var stage = info && info.stage ? String(info.stage) : tr('Preparing engine…');
+    setChip('warn', stage);
+    conPush('out', '[startup] ' + stage);
+  };
   window.onNativeReady = function (info) {
+    nativeBootFinished = true;
+    conPush('out', '[startup] Native initialization callback received.');
     if (typeof info === 'string') { try { info = JSON.parse(info); } catch (e) { info = { ok: false, error: tr('Startup data is corrupted') }; } }
-    if (!info.ok) { setChip('bad', tr('Engine failed to start')); $('#engVersion').textContent = info.error || ''; $('#hint').textContent = info.error || tr('The engine failed to start.'); return; }
+    if (!info.ok) { conPush('err', '[startup] ' + (info.error || tr('The engine failed to start.'))); setChip('bad', tr('Engine failed to start')); $('#engVersion').textContent = info.error || ''; $('#hint').textContent = info.error || tr('The engine failed to start.'); return; }
     netInfo = info.net;
     refreshNets();
     if (info.crashedNet) toast(tr('Network "{n}" made the engine stop, so it was deleted. Reverted to the built-in network.', { n: info.crashedNet }), 7000);
     if (!netInfo || !netInfo.path) { setChip('bad', tr('NNUE network missing')); $('#hint').textContent = tr('NNUE network file not found. Import it from the Settings tab.'); return; }
     makeController();
     eng.boot(netInfo.path);
+    // Jangan biarkan kegagalan handshake UCI terlihat sebagai loading tanpa batas.
+    setTimeout(function () {
+      if (!engineReady && eng && eng.state === 'booting') {
+        var msg = tr('Stockfish did not respond to the UCI startup handshake within 60 seconds.');
+        conPush('err', '[startup] ' + msg);
+        setChip('bad', tr('Engine startup timed out'));
+        $('#hint').textContent = msg;
+      }
+    }, 60000);
   };
   window.onEngineLines = function (lines) {
     if (!eng) return;
@@ -2270,9 +2335,21 @@
     cache: function () { return evalCache; }, openingAt: openingAt, isBookMove: isBookMove, grades: function () { return moveGrades; }, CLS: CLS, regradeAll: regradeAll, keyAt: keyAt };
 
   /* --------------------------------------------------------------- mulai */
-  layoutBoard();
-  renderBoard(); renderMoves(); renderStatus(); renderLines();
-  renderEngineSettings();
-  if (A) A.init();
+  [layoutBoard, renderBoard, renderMoves, renderStatus, renderLines, renderEngineSettings].forEach(function (fn) {
+    try { fn(); } catch (e) { try { conPush('err', '[startup] ' + fn.name + ': ' + (e && e.message)); } catch (x) { /* abaikan */ } }
+  });
+  if (A) {
+    setChip('warn', tr('Preparing engine…'));
+    conPush('out', '[startup] Requesting native engine initialization.');
+    A.init();
+    setTimeout(function () {
+      if (!nativeBootFinished && !eng) {
+        var msg = tr('Android did not finish native engine initialization within 60 seconds. Check the last [startup] entry in Console.');
+        conPush('err', '[startup] ' + msg);
+        setChip('bad', tr('Engine initialization timed out'));
+        $('#hint').textContent = msg;
+      }
+    }, 60000);
+  }
   else { setChip('bad', tr('Preview (no engine)')); $('#engVersion').textContent = tr('opened in a browser'); }
 })();

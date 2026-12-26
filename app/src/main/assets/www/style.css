@@ -409,3 +409,12 @@ html.float #openingName { height:20px; line-height:20px; font-size:12px; }
 #clocks .clk.run { background:#3a5945; color:#fff; }
 #clocks .clk.low { background:#7a2a24; color:#fff; }
 .qt-draw { background:#27324a; border:1px solid #4b6aa8; color:#dbe6ff; }
+
+#coachCard { display:flex; align-items:center; gap:8px; margin:2px 8px 4px; padding:6px 10px; border-radius:10px; background:#232d27; border-left:4px solid #96bc4b; font-size:12.5px; line-height:1.3; }
+#coachCard { height:44px; box-sizing:border-box; overflow:hidden; }
+#coachCard[hidden] { display:flex; visibility:hidden; }  /* tinggi tetap: papan tidak bergeser saat kartu muncul */
+#coachCard .cc-msg, #coachCard .cc-adv { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#coachCard .cc-tx { min-width:0; }
+#coachCard .cc-ic { flex:0 0 auto; display:inline-flex; }
+#coachCard .cc-msg { opacity:.9; }
+#coachCard .cc-adv { margin-top:2px; font-weight:600; color:#cfe8a8; }
