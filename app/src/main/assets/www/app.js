@@ -357,6 +357,7 @@
   }
 
   function renderBoard() {
+    try { renderCoachCard(); } catch (e) { /* kartu opsional */ }
     var pos = game.pos, last = game.index > 0 ? game.moves[game.index - 1] : null;
     var chk = pos.inCheck() ? kingSquare(pos, pos.turn) : -1;
     var dests = {};
@@ -985,6 +986,10 @@
         return !alreadyHanging(before) && !!(a.valid && a.sacrifice);
       },
       escapes: function () { return escapes(before, uci); },
+      retreat: function () {
+        var m = before.parseUci(uci), pc = m && before.board[m.from]; if (!pc || C.typeOf(pc) === C.P || before.board[m.to]) return false;
+        return before.turn === 0 ? (m.to >> 3) < (m.from >> 3) : (m.to >> 3) > (m.from >> 3);
+      },
       givesCheck: function () { return givesCheck(before, uci); },
       givesMate: function () { var p = after(); return p.inCheck() && !p.legalMoves().length; },
       trap: function () { return em.onlyReply != null ? em.onlyReply : makesThreat(before, uci); },
@@ -1336,6 +1341,33 @@
     };
     return wrap;
   }
+
+  // Kartu Coach di ATAS papan: ikon klasifikasi + langkah + alasan + saran (langkah terbaik / sanggahan lawan).
+  function renderCoachCard() {
+    var cc = $('#coachCard');
+    if (!cc) { cc = h('div', ''); cc.id = 'coachCard'; cc.hidden = true; var st = $('#stage'), ab = $('#boardArea'); if (st && ab) st.insertBefore(cc, ab); else return; }
+    var i = game.index - 1, gg = S.moveClassification && i >= 0 ? gradeFor(i) : null, V = window.ClassificationV5,
+      ds = gg && V && V.describe ? V.describe(gg.cls, window.I18N && I18N.getLang()) : null;
+    if (!ds || gradeHidden(gg)) { cc.hidden = true; return; }
+    var en = !(window.I18N && I18N.getLang() === 'id'), lines = [];
+    try {
+      var before = game.positionAt(i), bestUci = gg.best && gg.best !== game.moves[i].uci ? gg.best : null;
+      if (bestUci && ['inaccuracy', 'mistake', 'miss', 'blunder', 'good', 'tricky'].indexOf(gg.cls) >= 0) {
+        var bm = before.parseUci(bestUci);
+        if (bm) lines.push((en ? 'Best was ' : 'Terbaik: ') + before.san(bm, before.legalMoves()));
+      }
+      if (['tricky', 'mistake', 'blunder'].indexOf(gg.cls) >= 0) {
+        var nr = cacheRec(i + 1), after = game.positionAt(i + 1);
+        if (nr && nr.best) { var rm = after.parseUci(nr.best); if (rm) lines.push((en ? 'Opponent’s best reply: ' : 'Balasan terbaik lawan: ') + after.san(rm, after.legalMoves())); }
+      }
+    } catch (e) { /* saran opsional */ }
+    cc.hidden = false; cc.textContent = ''; cc.style.borderLeftColor = ds.color;
+    var ic = h('span', 'cc-ic'); ic.appendChild(badgeFor(gg.cls)); cc.appendChild(ic);
+    var tx = h('div', 'cc-tx'), hd = h('b', '', game.moves[i].san + ' — ' + tr(ds.label) + (gg.pending ? '…' : '')); hd.style.color = ds.color;
+    tx.appendChild(hd); tx.appendChild(h('div', 'cc-msg', ds.comment));
+    if (lines.length) tx.appendChild(h('div', 'cc-adv', lines.join(' · ')));
+    cc.appendChild(tx);
+  }
   function badgeFor(cls) {
     var b = feedbackNode(cls);
     if (b) return b;
@@ -1609,15 +1641,7 @@
       })(ln, an.job);
       box.appendChild(row);
     }
-    var gn = $('#gradeNote');
-    if (!gn) { gn = h('div', 'small'); gn.id = 'gradeNote'; gn.hidden = true; var hh = $('#hint'); if (hh && hh.parentNode) hh.parentNode.insertBefore(gn, hh); }
-    var gg = S.moveClassification && game.index > 0 ? gradeFor(game.index - 1) : null,
-      ds = gg && window.ClassificationV5 && window.ClassificationV5.describe ? window.ClassificationV5.describe(gg.cls, window.I18N && I18N.getLang()) : null;
-    if (ds) {
-      gn.hidden = false; gn.textContent = '';
-      var gb = h('b', '', game.moves[game.index - 1].san + ' — ' + tr(ds.label) + (gg.pending ? '…' : '')); gb.style.color = ds.color;
-      gn.appendChild(gb); gn.appendChild(document.createTextNode(' · ' + ds.comment));
-    } else gn.hidden = true;
+    renderCoachCard();
     var hint = $('#hint');
     if (!engineReady) hint.textContent = eng && eng.state === 'dead' ? tr('Engine stopped. Close and reopen the app.') : tr('Waiting for the engine…');
     else if (game.status()) hint.textContent = tr('Game over — nothing to analyze.');

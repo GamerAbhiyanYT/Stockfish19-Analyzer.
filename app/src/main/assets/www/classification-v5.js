@@ -38,7 +38,7 @@
       return x.gapCp !== null && x.isBest === false && x.bestGapCp >= 250 && x.epBefore >= 0.15 && x.bestForcing();
     },
     tricky: function (x) {
-      return x.loss > T.excellent && x.loss < T.inaccuracy && x.epAfter >= 0.30 && !x.givesCheck() && x.trap();
+      return x.loss > T.excellent && x.loss < T.inaccuracy && x.epAfter >= 0.30 && !x.givesCheck() && !x.recapture && !(x.retreat && x.retreat()) && x.trap();
     },
     // Blunder butuh kerusakan nyata: bidak bisa direbut, atau kehilangan EP yang sangat besar.
     concreteBlunder: function (x) { return x.loss >= 0.35 || x.hanging() >= 1; },  // chesslens 0.40; 0.35 agar 2...f6 (Damiano) tetap Blunder
