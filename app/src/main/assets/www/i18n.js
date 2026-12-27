@@ -211,6 +211,7 @@
  "Unrated": "Tidak Dinilai",
  "Unrecognized PGN move at ply {n}: {t}": "Langkah PGN tidak dikenali pada ply {n}: {t}",
  "Use": "Pakai",
+ "Provisional result · turn on Live Analysis to verify {n} positions": "Hasil sementara · nyalakan Live Analysis untuk memverifikasi {n} posisi",
  "Verifying key moves (depth {d}) · {n} positions left…": "Memverifikasi langkah penting (depth {d}) · sisa {n} posisi…",
  "Wait for the engine to be ready": "Tunggu mesin siap",
  "Waiting for the engine…": "Menunggu mesin…",

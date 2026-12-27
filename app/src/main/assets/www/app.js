@@ -1164,7 +1164,7 @@
     }
     if (any && !regradeQueued) {
       regradeQueued = true;
-      raf(function () { whenBoardIdle(function () { regradeQueued = false; renderBoard(); renderMoves(); renderArrows(); if (review.done) { rebuildReviewRows(); renderReview(); } }); });
+      raf(function () { whenBoardIdle(function () { regradeQueued = false; renderBoard(); renderMoves(); renderArrows(); if (review.done) { if (!deepTargets().length) rebuildReviewRows(); renderReview(); } }); });   // ringkasan dibekukan sampai verifikasi selesai, supaya angka tidak berubah-ubah
     }
   }
   function regradeAll() {
@@ -1431,7 +1431,9 @@
     }
     if (!review.done) return;
     var pendingDeep = deepTargets().length;
-    if (pendingDeep) box.appendChild(h('div', 'review-progress', tr('Verifying key moves (depth {d}) · {n} positions left…', { d: CLS.DEEP, n: pendingDeep })));
+    if (pendingDeep) box.appendChild(h('div', 'review-progress', analyzing && !paused
+      ? tr('Verifying key moves (depth {d}) · {n} positions left…', { d: CLS.DEEP, n: pendingDeep })
+      : tr('Provisional result · turn on Live Analysis to verify {n} positions', { n: pendingDeep })));
     var counts = {};
     review.rows.forEach(function (r) { counts[r.label] = (counts[r.label] || 0) + 1; });
     renderReviewReport(box);
