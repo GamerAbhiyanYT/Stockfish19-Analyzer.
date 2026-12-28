@@ -89,6 +89,7 @@ public class MainActivity extends Activity {
         super.onResume();
         // Setelah overlay ditutup, kembalikan aliran output ke WebView utama.
         if (!FloatingAnalysisService.isActive() && EngineBridge.isStarted()) {
+            reportEngineProgress("Connecting the native Stockfish output bridge…");
             EngineBridge.setListener(new EngineBridge.Listener() {
                 @Override public void onLine(String line) { pumpEngineOutput(line); }
                 @Override public void onClosed() { callJs("onEngineClosed()"); }
@@ -187,7 +188,14 @@ public class MainActivity extends Activity {
     private final class Js {
         @JavascriptInterface
         public void init() {
-            new Thread(MainActivity.this::bootEngine, "engine-boot").start();
+            reportEngineProgress("Starting background engine initialization…");
+            try {
+                new Thread(MainActivity.this::bootEngine, "engine-boot").start();
+            } catch (Throwable e) {
+                JSONObject failure = new JSONObject();
+                put(failure, "Could not create engine startup thread: " + e);
+                callJsFn("onNativeReady", failure.toString());
+            }
         }
 
         @JavascriptInterface
@@ -310,11 +318,21 @@ public class MainActivity extends Activity {
         moveTaskToBack(true);
     }
 
+    private void reportEngineProgress(String stage) {
+        try {
+            callJsFn("onNativeProgress", new JSONObject().put("stage", stage).toString());
+        } catch (Exception ignored) {
+            // Progress is diagnostic only; startup must continue.
+        }
+    }
+
     private void bootEngine() {
         JSONObject r = new JSONObject();
         try {
+            reportEngineProgress("Checking previous engine/network state…");
             boolean fresh = !EngineBridge.isStarted();
             String crashed = fresh ? nets.resolveCrashedTrial() : null;
+            reportEngineProgress("Preparing the Stockfish NNUE network…");
             nets.ensureBundled();
             String active = nets.active();
 
@@ -329,9 +347,11 @@ public class MainActivity extends Activity {
                     callJs("onEngineClosed()");
                 }
             });
+            reportEngineProgress(fresh ? "Starting Stockfish native engine…" : "Reusing the running Stockfish engine…");
             if (fresh && !EngineBridge.start(new File(getFilesDir(), "stockfish").getAbsolutePath())) {
                 r.put("ok", false).put("error", Lang.t(this, "Failed to start Stockfish (JNI).", "Gagal menjalankan Stockfish (JNI)."));
             } else {
+                reportEngineProgress("Native engine started; waiting for UCI handshake…");
                 r.put("ok", true).put("fresh", fresh);
                 if (crashed != null) r.put("crashedNet", crashed);
                 if (active != null) r.put("net", nets.describe(active));
@@ -340,6 +360,8 @@ public class MainActivity extends Activity {
             put(r, Lang.t(this, "The native library does not match this phone's CPU: ", "Pustaka native tidak cocok dengan CPU HP ini: ") + e.getMessage());
         } catch (Exception e) {
             put(r, Lang.t(this, "Failed to prepare the engine: ", "Gagal menyiapkan mesin: ") + e.getMessage());
+        } catch (Throwable e) {
+            put(r, Lang.t(this, "Unexpected native startup failure: ", "Kegagalan startup native tak terduga: ") + e);
         }
         callJsFn("onNativeReady", r.toString());
     }
