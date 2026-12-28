@@ -59,9 +59,16 @@ const check = (n, c, extra) => { console.log((c ? 'OK   ' : 'GAGAL') + ' ' + n +
   // --- Bermain manual (seret/ketuk) memakai logika yang sama
   await page.evaluate(() => { window.__sfxLog.length = 0; });
   await page.click('[data-tab=engine]'); await page.click('#bNew'); await page.waitForTimeout(400);
+  check('Papan Baru = game-start', J(await page.evaluate(() => window.__sfxLog.slice())) === '["game-start"]', J(await page.evaluate(() => window.__sfxLog.slice())));
+  await page.evaluate(() => { window.__sfxLog.length = 0; });
   const sq = async (f, t) => { const r = await page.evaluate(([f, t]) => { const bw = document.querySelector('#boardWrap').getBoundingClientRect(), s = bw.width / 8, flip = false; const pos = n => ({ x: bw.left + (n % 8 + .5) * s, y: bw.top + (7 - (n >> 3) + .5) * s }); return [pos(f), pos(t)]; }, [f, t]); await page.mouse.click(r[0].x, r[0].y); await page.waitForTimeout(80); await page.mouse.click(r[1].x, r[1].y); await page.waitForTimeout(350); };
   await sq(12, 28);                       // e2-e4
   check('langkah manual biasa = move-self', J(await page.evaluate(() => window.__sfxLog.slice())) === '["move-self"]', J(await page.evaluate(() => window.__sfxLog.slice())));
+
+  // --- Langkah ilegal: pilih bidak lalu ketuk petak yang tidak boleh
+  await page.evaluate(() => { window.__sfxLog.length = 0; });
+  await sq(51, 51); await sq(51, 27);   // d7 dipilih, d4 bukan langkah legal
+  check('petak ilegal = illegal', (await page.evaluate(() => window.__sfxLog.slice())).includes('illegal'), J(await page.evaluate(() => window.__sfxLog.slice())));
 
   // --- Nama opening: di ATAS papan, bukan di antara papan dan tombol, dan papan tidak bergeser
   const geo = () => page.evaluate(() => { const r = s => document.querySelector(s).getBoundingClientRect(); return { o: r('#openingName'), b: r('#boardWrap'), st: r('#status'), c: r('#controls'), vis: !!document.querySelector('#openingName').textContent }; });
@@ -81,19 +88,19 @@ const check = (n, c, extra) => { console.log((c ? 'OK   ' : 'GAGAL') + ' ' + n +
   await page.waitForFunction(() => document.querySelector('#reviewResults .review-report'), null, { timeout: 30000 });
   await page.waitForTimeout(600);
   const rep = await page.evaluate(() => {
-    const q = s => document.querySelector(s), rows = [...document.querySelectorAll('.rc-row')];
+    const q = s => document.querySelector(s), rows = [...document.querySelectorAll('.rc-row:not(.rc-head)')];
     const rc = e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
     const r0 = rows[0];
     const kids = r0 ? [...r0.children].map(e => e.className.split(' ')[0]) : [];
     const xs = r0 ? [...r0.children].map(e => e.getBoundingClientRect().x) : [];
     const dots = [...document.querySelectorAll('.eg-dot')].map(e => [e.getBoundingClientRect().width, e.getBoundingClientRect().height]);
     return { rows: rows.length, kids, xs, labels: rows.map(r => r.children[0].textContent), hasGraph: !!q('.eg-wrap svg path.eg-area'), graph: rc(q('.eg-wrap')), dots,
-      cursor: q('.eg-cursor') && q('.eg-cursor').style.left, accs: [...document.querySelectorAll('.rp-acc')].map(e => e.textContent), names: [...document.querySelectorAll('.rp-name')].map(e => e.textContent),
+      cursor: q('.eg-cursor') && q('.eg-cursor').style.left, accs: [...document.querySelectorAll('.report-accuracy')].map(e => e.textContent), names: [...document.querySelectorAll('.report-player-name')].map(e => e.textContent),
       icons: rows.filter(r => r.querySelector('.rc-icon .feedback-icon, .rc-icon .rc-fallback')).length };
   });
   check('grafik ada (area putih SVG)', rep.hasGraph);
-  check('tabel: 10 baris klasifikasi Chess.com (+Tricky/Forced bila ada)', rep.rows >= 10, String(rep.rows));
-  check('tabel: urutan label Brilliant, Great, Book, Best, Excellent, Good, Inaccuracy, Mistake, Miss, Blunder', J(rep.labels.slice(0, 10)) === J(['Brilliant', 'Great', 'Book', 'Best', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Miss', 'Blunder']), J(rep.labels));
+  check('tabel: 11 baris klasifikasi (+Forced bila ada)', rep.rows >= 11, String(rep.rows));
+  check('tabel: urutan label Brilliant, Great, Tricky, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder', J(rep.labels.slice(0, 11)) === J(['Brilliant', 'Great', 'Tricky', 'Best', 'Excellent', 'Good', 'Book', 'Inaccuracy', 'Mistake', 'Miss', 'Blunder']), J(rep.labels));
   check('tabel: 4 kolom label | putih | badge | hitam', J(rep.kids) === '["rc-label","rc-num","rc-icon","rc-num"]' && rep.xs[0] < rep.xs[1] && rep.xs[1] < rep.xs[2] && rep.xs[2] < rep.xs[3], J(rep.xs));
   check('tabel: setiap baris punya badge', rep.icons === rep.rows, rep.icons + '/' + rep.rows);
   check('titik grafik bulat (lebar = tinggi)', rep.dots.every(d => Math.abs(d[0] - d[1]) < 0.6), J(rep.dots.slice(0, 3)));

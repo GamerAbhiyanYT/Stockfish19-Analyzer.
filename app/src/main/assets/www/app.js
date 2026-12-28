@@ -1164,7 +1164,7 @@
     }
     if (any && !regradeQueued) {
       regradeQueued = true;
-      raf(function () { whenBoardIdle(function () { regradeQueued = false; renderBoard(); renderMoves(); renderArrows(); if (review.done) { if (!deepTargets().length) rebuildReviewRows(); renderReview(); } }); });   // ringkasan dibekukan sampai verifikasi selesai, supaya angka tidak berubah-ubah
+      raf(function () { whenBoardIdle(function () { regradeQueued = false; renderBoard(); renderMoves(); renderArrows(); if (review.done) renderReview(); }); });
     }
   }
   function regradeAll() {
@@ -1272,6 +1272,7 @@
       second:second ? second.white : null, secondMove:second ? second.move : null, alternatives:alternatives,
       done:!!completed, deep:!!(completed && job.deep) };
     if (cacheMerge(job.key, rec)) regradeKey(job.key);
+    else if (review.done) renderReview();   // jatah percobaan habis: ringkasan tetap harus muncul
   }
 
   // Dipanggil dari scheduleEngine/onInfo: mulai pencarian klasifikasi bila Live Analysis sudah memberi giliran.
@@ -1431,9 +1432,14 @@
     }
     if (!review.done) return;
     var pendingDeep = deepTargets().length;
-    if (pendingDeep) box.appendChild(h('div', 'review-progress', analyzing && !paused
-      ? tr('Verifying key moves (depth {d}) · {n} positions left…', { d: CLS.DEEP, n: pendingDeep })
-      : tr('Provisional result · turn on Live Analysis to verify {n} positions', { n: pendingDeep })));
+    // Kandidat Brilliant/Great tampil sebagai "Best" sebelum diverifikasi, jadi ringkasan baru ditampilkan setelah
+    // verifikasi selesai. Bila Live Analysis mati, verifikasi tidak jalan: tampilkan hasil sementara.
+    if (pendingDeep && analyzing && !paused) {
+      box.appendChild(h('div', 'review-progress', tr('Verifying key moves (depth {d}) · {n} positions left…', { d: CLS.DEEP, n: pendingDeep })));
+      return;
+    }
+    if (pendingDeep) box.appendChild(h('div', 'review-progress', tr('Provisional result · turn on Live Analysis to verify {n} positions', { n: pendingDeep })));
+    rebuildReviewRows();
     var counts = {};
     review.rows.forEach(function (r) { counts[r.label] = (counts[r.label] || 0) + 1; });
     renderReviewReport(box);
