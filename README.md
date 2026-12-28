@@ -32,6 +32,7 @@ official, unmodified source (tag `sf_19`) with the Android NDK.
   Brilliant, Great, Tricky, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder and Forced.
 - A short Coach card and a classification badge on the piece that just moved.
 - Opening names (from Lichess data).
+- Home screen with six bot levels, saved game history and a board editor that builds a FEN.
 - Play against the engine, with limited strength (Elo or Skill Level) and an optional clock.
 - Engine settings (Lines, Threads, Hash and other UCI options), custom `.nnue` networks and a UCI console.
 - PGN/FEN import, export and copy, board flip and sound effects.

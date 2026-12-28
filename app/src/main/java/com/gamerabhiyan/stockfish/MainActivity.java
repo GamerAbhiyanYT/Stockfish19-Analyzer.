@@ -78,6 +78,15 @@ public class MainActivity extends Activity {
         web.loadUrl("file:///android_asset/www/index.html");
     }
 
+    // Tombol kembali: biarkan halaman menutup layar/beranda dulu; keluar hanya bila sudah di beranda.
+    @Override
+    public void onBackPressed() {
+        if (web == null) { super.onBackPressed(); return; }
+        web.evaluateJavascript("window.appBack ? window.appBack() : false", value -> {
+            if (!"true".equals(value)) MainActivity.super.onBackPressed();
+        });
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
