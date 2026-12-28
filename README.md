@@ -1,93 +1,90 @@
-# Analisis Stockfish (Stockfish 19 Analyzer) untuk Android
+# Stockfish 19 Analyzer for Android
 
-Aplikasi analisis catur yang menjalankan **Stockfish 19** langsung di HP, tanpa internet. Source mesinnya resmi
-(tag `sf_19`, tidak diubah) dan dikompilasi dengan Android NDK.
+A chess analysis app that runs **Stockfish 19** directly on your phone, fully offline. The engine is built from the
+official, unmodified source (tag `sf_19`) with the Android NDK.
 
-**English:** an offline Android chess analyzer powered by the unmodified Stockfish 19 engine, with game review,
-move classification and play-against-engine mode. The app UI is in English by default (Indonesian is available).
-[Download the latest APK](https://github.com/GamerAbhiyanYT/Stockfish19-Analyzer./releases/latest).
+## Download and install
 
-## Unduh dan pasang
+1. Open the **[latest release](https://github.com/GamerAbhiyanYT/Stockfish19-Analyzer./releases/latest)**.
+2. Under **Assets**, download the `.apk` file (over 100 MB, because it includes the NNUE network).
+3. Open the file on your phone. If asked, allow installing from unknown sources.
 
-1. Buka **[rilis terbaru](https://github.com/GamerAbhiyanYT/Stockfish19-Analyzer./releases/latest)**.
-2. Di bagian **Assets**, unduh berkas `.apk` (ukurannya lebih dari 100 MB karena memuat jaringan NNUE).
-3. Buka berkas itu di HP. Bila diminta, izinkan "pasang dari sumber tidak dikenal".
+**Requirements:** Android 8.0 or newer with a 64-bit CPU (`arm64-v8a` or `x86_64`). 32-bit phones are not supported.
 
-**Syarat:** Android 8.0 atau lebih baru, CPU 64-bit (`arm64-v8a` atau `x86_64`). HP 32-bit tidak didukung.
+> **Updating from an older version:** if Android refuses to install the new APK, uninstall the old one first. Builds
+> are signed with a debug key that can differ between builds. Uninstalling also removes your settings, so save any
+> important PGN first.
 
-> **Memperbarui dari versi lama:** bila Android menolak memasang APK baru, hapus dulu versi lama. Tiap build
-> ditandatangani dengan kunci debug yang bisa berbeda. Menghapus aplikasi juga menghapus pengaturannya, jadi simpan
-> dulu PGN yang penting.
+## How to use
 
-## Cara pakai
+- **Language:** the app starts in English. Indonesian can be selected in the **Settings** tab.
+- **Analyze a position:** play moves on the board. The evaluation, engine lines and suggestion arrows update while
+  Live Analysis is on.
+- **Review a game:** in the **Moves** tab, paste a PGN and load it. Then open the **Analysis** tab and tap
+  **Analyze the whole game**. Wait for the summary table; on a slow phone this can take several minutes.
+- **Floating window:** **Settings** tab → **Open Floating Window**. Android will ask for the "display over other apps"
+  permission.
 
-- **Ganti bahasa:** tab **Settings**, pilih English atau Bahasa Indonesia.
-- **Analisis posisi:** jalankan langkah di papan. Evaluasi, garis mesin, dan panah saran muncul otomatis selama
-  Live Analysis menyala.
-- **Review permainan:** tab **Moves**, tempel PGN atau FEN lalu muat. Kemudian di tab **Analysis** tekan
-  **Analyze the whole game**. Tunggu sampai tabel ringkasan muncul; di HP yang lambat ini bisa beberapa menit.
-- **Jendela mengambang:** tab **Settings** → **Open Floating Window**. Android akan meminta izin "tampil di atas aplikasi lain".
+## Features
 
-## Fitur
+- Evaluation bar, WDL, engine lines in SAN notation and suggestion arrows.
+- Whole-game review with an evaluation graph, estimated accuracy and a move classification table:
+  Brilliant, Great, Tricky, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder and Forced.
+- A short Coach card and a classification badge on the piece that just moved.
+- Opening names (from Lichess data).
+- Play against the engine, with limited strength (Elo or Skill Level) and an optional clock.
+- Engine settings (Lines, Threads, Hash and other UCI options), custom `.nnue` networks and a UCI console.
+- PGN/FEN import, export and copy, board flip and sound effects.
 
-- Evaluation bar, WDL, garis mesin dalam notasi SAN, dan panah saran.
-- Review seluruh permainan dengan grafik evaluasi, perkiraan akurasi, dan tabel klasifikasi:
-  Brilliant, Great, Tricky, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder, serta Forced.
-- Kartu penjelasan singkat (Coach) dan ikon klasifikasi pada bidak yang dijalankan.
-- Nama opening (data Lichess).
-- Bermain melawan mesin, dengan batas kekuatan (Elo atau Skill Level) dan jam opsional.
-- Pengaturan mesin (Lines, Threads, Hash, dan opsi UCI lain), ganti jaringan `.nnue`, serta konsol UCI.
-- Impor, ekspor, dan salin PGN/FEN; papan bisa diputar; efek suara.
+> **About move classification:** labels and accuracy are **this app's own estimates**, not official Chess.com results.
+> Chess.com does not publish its full formula, so results can differ. They can also vary slightly between runs,
+> depending on phone speed, depth and thread count.
 
-> **Tentang klasifikasi langkah:** label dan akurasi adalah **perkiraan aplikasi ini sendiri**, bukan hasil resmi
-> Chess.com. Rumus Chess.com tidak seluruhnya dipublikasikan, jadi hasilnya bisa berbeda. Hasil juga bisa sedikit
-> berubah antar-analisis, tergantung kecepatan HP, depth, dan jumlah thread.
+## Privacy and permissions
 
-## Privasi dan izin
+The app does not request internet access; all analysis runs on your phone. The "display over other apps" and
+foreground service permissions are only used for the floating window.
 
-Aplikasi tidak meminta izin internet; analisis berjalan sepenuhnya di HP. Izin "tampil di atas aplikasi lain" dan
-layanan latar depan hanya dipakai untuk jendela mengambang.
+## Report a problem
 
-## Laporkan masalah
+Open an [issue](https://github.com/GamerAbhiyanYT/Stockfish19-Analyzer./issues) and include your phone model, Android
+version, release number (for example `apk-build-128`), the PGN or FEN, steps to reproduce, and a screenshot or the
+contents of the **Console** tab.
 
-Buka [Issues](https://github.com/GamerAbhiyanYT/Stockfish19-Analyzer./issues) dan sertakan: model HP, versi Android,
-nomor rilis (misalnya `apk-build-128`), PGN atau FEN, langkah untuk mengulang masalah, serta screenshot atau isi tab
-**Console**.
+Please use this app for study and reviewing your games. Using engine help while playing against other people breaks
+fair-play rules.
 
-Mohon gunakan aplikasi ini untuk belajar dan meninjau permainan. Memakai bantuan mesin saat bermain melawan orang
-lain melanggar aturan fair play.
+## Build it yourself
 
-## Membangun sendiri
+**GitHub Actions (no Android Studio):** fork this repository, open **Actions → Bangun APK → Run workflow**, then
+download the `analisis-stockfish-apk` artifact.
 
-**GitHub Actions (tanpa Android Studio):** fork repositori ini, buka **Actions → Bangun APK → Run workflow**, lalu
-unduh artifact `analisis-stockfish-apk`.
+**Android Studio:** open the project folder, let Gradle sync (SDK 35, NDK 27.2), then **Build → Build APK(s)**.
+For sounds and opening names, first run `node tools/build_sounds.js` and `node tools/build_openings.js`
+(the GitHub workflow also downloads the Lichess opening database before the second step).
 
-**Android Studio:** buka folder proyek, biarkan Gradle sync (SDK 35, NDK 27.2), lalu **Build → Build APK(s)**.
-Untuk suara dan nama opening, jalankan dulu `node tools/build_sounds.js` dan `node tools/build_openings.js`
-(workflow GitHub juga mengunduh database opening Lichess sebelum langkah kedua).
+Gradle downloads the official NNUE network automatically and verifies its checksum. If that fails, download
+`https://tests.stockfishchess.org/api/nn/nn-1a298aa575a0.nnue` and put it in `app/src/main/assets/nets/`.
 
-Gradle mengunduh jaringan NNUE resmi secara otomatis dan memeriksa checksum-nya. Bila gagal, unduh
-`https://tests.stockfishchess.org/api/nn/nn-1a298aa575a0.nnue` dan taruh di `app/src/main/assets/nets/`.
+**Technical note:** the ARMv8.2 dot-product optimization is disabled on purpose so the app runs on all arm64 phones.
+To enable it, add `'-DSF_ARM_DOTPROD=ON'` to the CMake arguments in `app/build.gradle` (older phones may crash).
 
-**Catatan teknis:** optimasi dot-product ARMv8.2 sengaja dimatikan agar berjalan di semua HP arm64. Untuk
-mengaktifkannya, tambahkan `'-DSF_ARM_DOTPROD=ON'` pada argumen CMake di `app/build.gradle` (HP lama bisa crash).
+## Project layout
 
-## Struktur proyek
-
-| Bagian | Fungsi |
+| Path | Purpose |
 |---|---|
-| `app/src/main/cpp/stockfish/` | Source Stockfish 19 resmi |
-| `app/src/main/cpp/stockfish_jni.cpp` | Menjalankan Stockfish di thread dan menyambungkan stdin/stdout |
-| `app/src/main/java/` | Aktivitas, jembatan UCI, jaringan NNUE, jendela mengambang |
-| `app/src/main/assets/www/` | Antarmuka HTML/JS: aturan catur, protokol UCI, klasifikasi, UI |
-| `tools/` | Skrip build dan tes (contoh: `node tools/perft_test.js`, `node tools/engine_test.js`) |
+| `app/src/main/cpp/stockfish/` | Official Stockfish 19 source |
+| `app/src/main/cpp/stockfish_jni.cpp` | Runs Stockfish on a thread and connects stdin/stdout |
+| `app/src/main/java/` | Activity, UCI bridge, NNUE networks, floating window |
+| `app/src/main/assets/www/` | HTML/JS interface: chess rules, UCI protocol, classification, UI |
+| `tools/` | Build scripts and tests (e.g. `node tools/perft_test.js`, `node tools/engine_test.js`) |
 
-## Lisensi dan atribusi
+## License and credits
 
-**GPL-3.0-or-later**, karena memuat Stockfish. Lihat [`LICENSE`](LICENSE) dan [`NOTICE.md`](NOTICE.md). Bila Anda
-membagikan APK, sediakan juga source code-nya.
+**GPL-3.0-or-later**, because the app includes Stockfish. See [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md).
+If you share the APK, you must also provide the source code.
 
-- [Stockfish](https://stockfishchess.org) oleh [para pengembang Stockfish](https://github.com/official-stockfish/Stockfish).
-- Nama opening: [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0).
+- [Stockfish](https://stockfishchess.org) by the [Stockfish developers](https://github.com/official-stockfish/Stockfish).
+- Opening names: [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0).
 
-Proyek pribadi, tidak berafiliasi dengan tim Stockfish, Chess.com, atau Lichess.
+This is a personal project, not affiliated with the Stockfish team, Chess.com or Lichess.
