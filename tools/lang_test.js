@@ -49,7 +49,7 @@ async function walkAll(page, label, bad) {
   await page.waitForFunction(() => document.querySelector('#reviewResults .review-report'), null, { timeout: 25000 });
   await page.waitForTimeout(500);
   const rep = await page.textContent('#reviewResults');
-  check('laporan review English (Game summary, Players, Accuracy)', /Game summary/.test(rep) && /Players/.test(rep) && /Accuracy/.test(rep));
+  check('laporan review English (Game summary, Move classification, Estimated accuracy)', /Game summary/.test(rep) && /Move classification/.test(rep) && /Estimated accuracy/.test(rep));
   await page.click('[data-tab=console]'); await page.fill('#conIn', 'quit'); await page.press('#conIn', 'Enter'); await page.waitForTimeout(150);
   await page.fill('#conIn', 'foo'); await page.press('#conIn', 'Enter'); await page.waitForTimeout(150);
   check('galat konsol English', /not allowed/.test(await page.textContent('#conLog')) && /not supported in the console/.test(await page.textContent('#conLog')));
