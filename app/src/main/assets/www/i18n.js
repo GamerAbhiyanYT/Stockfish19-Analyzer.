@@ -11,6 +11,10 @@
 (function (root) {
   'use strict';
   var ID = {
+    "Game in progress": "Permainan masih berjalan",
+    "End the bot game and analyze it? It is saved in History.": "Akhiri permainan lawan bot dan analisis? Permainannya tersimpan di History.",
+    "End and analyze": "Akhiri dan analisis",
+    "Seconds per move": "Detik per langkah",
     "A modern chess analysis app powered by Stockfish 19. Study tactics, evaluate positions and understand your games.": "Aplikasi analisa catur modern bertenaga mesin Stockfish 19. Pelajari taktik, evaluasi posisi, dan tingkatkan pemahaman permainan Anda secara mendalam.",
     "About the app": "Tentang Aplikasi",
     "Accuracy, last {n} games": "Akurasi {n} permainan terakhir",

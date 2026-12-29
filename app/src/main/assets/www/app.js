@@ -1694,7 +1694,7 @@
     var j = jobBase('play');
     j.bot = b; j.cands = [];
     j.go = b.depth ? 'depth ' + b.depth : 'movetime ' + b.time;
-    j.options = { MultiPV: b.multipv || 1, UCI_LimitStrength: b.uciElo ? 'true' : 'false', 'Skill Level': b.multipv ? 0 : 20 };
+    j.options = { MultiPV: b.multipv || 1, UCI_LimitStrength: b.uciElo ? 'true' : 'false', 'Skill Level': b.multipv ? 0 : (b.skill !== undefined ? b.skill : 20) };
     if (b.uciElo) j.options.UCI_Elo = b.uciElo;
     return j;
   }
@@ -2184,7 +2184,7 @@
       mkSelect([[16, '16 MB'], [32, '32 MB'], [64, '64 MB'], [128, '128 MB'], [256, '256 MB'], [512, '512 MB'], [1024, '1 GB']], S.hash, function (v) { S.hash = Number(v); settingChanged(true); })));
     root.appendChild(sA);
 
-    var sP = section(tr('Play against the engine'));
+    var sP = section(tr('Play against the engine')); sP.id = 'sectPlay';
     sP.appendChild(field(tr('Enable'), tr('The engine replies to each of your moves'), mkSwitch(S.play.on, function (v) {
       S.play.on = v; S.play.bot = null; syncBotUi(); if (v) { S.flip = S.play.color === 'b'; layoutBoard(); agreedDraw = false; premove = null; resetClock(); soundStart(); } saveSettings(); renderBoard(); scheduleEngine(); renderEngineSettings();
     })));
@@ -2448,6 +2448,9 @@
     moveCount: function () { return game.moves.length; },
     currentFen: function () { return game.pos.fen(); },
     tab: function (name) { var b = document.querySelector('#tabs [data-tab="' + name + '"]'); if (b) b.click(); },
+    renderEngine: function () { renderEngineSettings(); }, renderConsole: function () { renderConsole(true); },
+    botActive: function () { return botPlaying(); },
+    endBot: function () { saveCurrent(); S.play.on = false; S.play.bot = null; saveSettings(); syncBotUi(); resetClock(); renderBoard(); renderStatus(); renderEngineSettings(); scheduleEngine(); },
     startBot: function (b, color, minutes, inc) {
       if (!engineReady) { toast(tr('The engine is still loading')); return false; }
       saveCurrent(); newGame();

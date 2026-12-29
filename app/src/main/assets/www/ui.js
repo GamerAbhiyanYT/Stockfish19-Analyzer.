@@ -19,9 +19,21 @@
     { id: 'dewi', name: 'Dewi', elo: 1800, tier: 'Advanced', quote: 'Keep your king safe.', skin: ['#ddceff', '#6a47b8'], uciElo: 1800, time: 1000 },
     { id: 'arka', name: 'GM Arka', elo: 2800, tier: 'Grandmaster', quote: 'Show me what you can do.', skin: ['#bdf0d2', '#10251a'], uciElo: 2800, time: 1500 }
   ];
-  function customBot(elo) { return { id: 'custom', name: tr('Custom bot'), elo: elo, tier: 'Custom', quote: 'Let us play.', skin: ['#ffe9a8', '#8a6d1d'], uciElo: elo, time: 1000 }; }
+  function customCfg() {
+    var c = { kind: 'elo', elo: store('customElo', 1500), skill: 20, think: 'time', ms: 1000, depth: 12 }, saved = store('customBot', {});
+    for (var k in saved) c[k] = saved[k];
+    return c;
+  }
+  function setCustom(k, v) { var c = customCfg(); c[k] = v; keep('customBot', c); }
+  function customLabel(c) { return c.kind === 'elo' ? 'ELO ' + c.elo : 'Skill ' + c.skill; }
+  function customBot() {
+    var c = customCfg(), b = { id: 'custom', name: tr('Custom bot'), elo: c.kind === 'elo' ? c.elo : 'Skill ' + c.skill, tier: 'Custom', quote: 'Let us play.', skin: ['#ffe9a8', '#8a6d1d'] };
+    if (c.kind === 'elo') b.uciElo = c.elo; else b.skill = c.skill;
+    if (c.think === 'time') b.time = c.ms; else b.depth = c.depth;
+    return b;
+  }
   function botById(id) {
-    if (id === 'custom') return customBot(store('customElo', 1500));
+    if (id === 'custom') return customBot();
     return BOTS.filter(function (b) { return b.id === id; })[0] || null;
   }
   var TIMES = [{ id: '3|2', min: 3, inc: 2 }, { id: '10|0', min: 10, inc: 0 }, { id: '30|0', min: 30, inc: 0 }, { id: '∞', min: 0, inc: 0 }];
@@ -118,12 +130,14 @@
   function show(v) {
     v = v || 'main'; if (v === 'home') v = 'main';
     if (window.Study && v !== view) window.Study.leave();
+    if (v !== 'review') fromBoard = false;
     view = v; root.hidden = false; render(); root.scrollTop = 0;
   }
   function hide() { root.hidden = true; chrome(); }
+  var fromBoard = false;
   function header(title, right) {
     var h = el('div', 'u-head');
-    add(h, btn('u-back', '‹', function () { show('main'); }), el('h1', '', title), right);
+    add(h, btn('u-back', '‹', function () { if (view === 'review' && fromBoard) toBoard(); else show('main'); }), el('h1', '', title), right);
     return h;
   }
   function pill(text, fn) { return fn ? btn('u-pill', text, fn) : el('span', 'u-pill', text); }
@@ -156,12 +170,12 @@
     n.addEventListener('pointerdown', function (e) {
       if (e.button !== undefined && e.button !== 0) return;
       drag.active = true; drag.startX = e.clientX; drag.dx = 0; drag.moved = false;
-      try { n.setPointerCapture(e.pointerId); } catch (_) {}
     });
     n.addEventListener('pointermove', function (e) {
       if (!drag.active) return;
       drag.dx = e.clientX - drag.startX;
-      if (Math.abs(drag.dx) > 5) drag.moved = true;
+      if (Math.abs(drag.dx) > 8 && !drag.moved) { drag.moved = true; try { n.setPointerCapture(e.pointerId); } catch (_) {} }
+      if (!drag.moved) return;
       n.style.setProperty('--nav-drag', drag.dx + 'px');
     });
     function finish(e) {
@@ -209,7 +223,7 @@
     var q = el('div', 'm-quick');
     [['bots', 'bot', 'Play bot', 'hmBots'], ['review', 'review', 'Game review', 'hmReview'], ['editor', 'fen', 'Make FEN', 'hmEditor'],
      ['puzzles', 'puzzle', 'Puzzles', 'hmPuzzles'], ['learn', 'learn', 'Learn', 'hmLearn']].forEach(function (it) {
-      var b = btn('', undefined, function () { if (it[0] === 'editor') openEditor(); else show(it[0]); });
+      var b = btn('', undefined, function () { if (it[0] === 'editor') openEditor(); else if (it[0] === 'review') openReview(); else show(it[0]); });
       b.id = it[3]; add(b, add(el('span'), icon(it[1])), el('small', '', tr(it[2]))); q.appendChild(b);
     });
     root.appendChild(q);
@@ -254,10 +268,22 @@
       list.appendChild(c);
     });
     root.appendChild(list);
-    var custom = el('div', 'b-custom' + (opt.bot === 'custom' ? ' on' : '')), elo = store('customElo', 1500);
-    var val = el('em', '', 'ELO ' + elo), rg = el('input'); rg.type = 'range'; rg.min = 1320; rg.max = 3190; rg.step = 10; rg.value = elo; rg.id = 'botElo';
-    rg.oninput = function () { keep('customElo', +rg.value); val.textContent = 'ELO ' + rg.value; opt.bot = 'custom'; custom.classList.add('on'); start.textContent = tr('Play vs {n}', { n: tr('Custom bot') }); };
-    add(custom, add(el('div', 'b-row'), el('b', '', tr('Custom bot')), val), rg); root.appendChild(custom);
+    var cfg = customCfg(), custom = el('div', 'b-custom' + (opt.bot === 'custom' ? ' on' : ''));
+    var val = el('em', '', customLabel(cfg));
+    function chooseCustom() { opt.bot = 'custom'; render(); }
+    function range(id, min, max, step, value, fn) {
+      var rg = el('input'); rg.type = 'range'; rg.id = id; rg.min = min; rg.max = max; rg.step = step; rg.value = value;
+      rg.onchange = function () { fn(+rg.value); chooseCustom(); };
+      return rg;
+    }
+    add(custom, add(el('div', 'b-row'), el('b', '', tr('Custom bot')), val),
+      segmented([['elo', 'ELO'], ['skill', 'Skill Level']], cfg.kind, function (v) { setCustom('kind', v); chooseCustom(); }),
+      cfg.kind === 'elo' ? range('botElo', 1320, 3190, 10, cfg.elo, function (v) { setCustom('elo', v); }) : range('botSkill', 0, 20, 1, cfg.skill, function (v) { setCustom('skill', v); }),
+      el('div', 'b-sub', tr('Engine thinks')),
+      segmented([['time', tr('By time')], ['depth', tr('By depth')]], cfg.think, function (v) { setCustom('think', v); chooseCustom(); }),
+      add(el('div', 'b-row'), el('small', '', cfg.think === 'time' ? tr('Seconds per move') : 'Depth'), el('em', '', String(cfg.think === 'time' ? cfg.ms / 1000 : cfg.depth))),
+      cfg.think === 'time' ? range('botMs', 100, 10000, 100, cfg.ms, function (v) { setCustom('ms', v); }) : range('botDepth', 1, 30, 1, cfg.depth, function (v) { setCustom('depth', v); }));
+    root.appendChild(custom);
     var opts = el('div', 'b-opts');
     TIMES.forEach(function (t) { opts.appendChild(btn(opt.time === t.id ? 'on' : '', t.id, function () { opt.time = t.id; render(); })); });
     var colors = { w: '♔ ' + tr('White'), b: '♚ ' + tr('Black'), r: '⚄ ' + tr('Random') };
@@ -281,9 +307,9 @@
   var top = document.getElementById('top');
   var back = btn('', '‹', function () { show('main'); }); back.id = 'bHome'; back.title = 'Home';
   var title = el('h1'); title.id = 'viewTitle';
-  var imp = btn('', tr('Import FEN / PGN'), function () { show('review'); }); imp.id = 'bImport';
+  var imp = btn('', tr('Import FEN / PGN'), function () { fromBoard = true; show('review'); }); imp.id = 'bImport';
   if (top) { top.insertBefore(back, top.firstChild); top.insertBefore(title, back.nextSibling); top.appendChild(imp); }
-  var eng = btn('', '', function () { var adv = !document.body.classList.contains('adv'); document.body.classList.toggle('adv', adv); AX.tab(adv ? 'engine' : 'analysis'); eng.textContent = adv ? tr('Back to analysis') : tr('Engine settings'); });
+  var eng = btn('', '', function () { openSheet(); });
   eng.id = 'bEngine';
   var tabs = document.getElementById('tabs'); if (tabs) tabs.parentNode.insertBefore(eng, tabs.nextSibling);
 
@@ -291,7 +317,7 @@
     var bot = AX.botName();
     title.textContent = bot ? bot : tr('Game Review');
     imp.textContent = tr('Import FEN / PGN');
-    eng.textContent = document.body.classList.contains('adv') ? tr('Back to analysis') : tr('Engine settings');
+    eng.textContent = tr('Engine settings');
     botBar.hidden = !bot;
     botBar.textContent = '';
     if (bot) {
@@ -325,6 +351,51 @@
       btn('u-link', tr('Close'), closeModal));
     box.childNodes[4].id = 'overReview';
   }
+
+  /* -------------------------------------------------------- papan review */
+  function toBoard() { hide(); AX.tab('analysis'); chrome(); }
+  // Game Review langsung membuka papan analisis; PGN/FEN diimpor lewat tombol di atas papan.
+  function openReview() {
+    if (!AX.botActive()) { if (AX.botName()) AX.endBot(); toBoard(); return; }
+    var box = dialog('g-end');
+    add(box, el('h2', '', tr('Game in progress')), el('p', '', tr('End the bot game and analyze it? It is saved in History.')),
+      btn('u-cta', tr('End and analyze'), function () { closeModal(); AX.endBot(); toBoard(); }),
+      btn('', tr('Continue game'), function () { closeModal(); hide(); }),
+      btn('u-link', tr('Close'), closeModal));
+  }
+
+  /* ------------------------------------------------- lembar pengaturan mesin */
+  var sheet = el('div'); sheet.id = 'engSheet'; sheet.hidden = true;
+  var sheetBox = el('div', 'sh-box'), grip = el('div', 'sh-grip'), heads = el('div', 'sh-tabs'), track = el('div', 'sh-track');
+  var tabSet = btn('on', '', function () { sheetPage(0); }), tabCon = btn('', 'Console', function () { sheetPage(1); });
+  tabSet.id = 'shSettings'; tabCon.id = 'shConsole';
+  var sheetTimer = 0;
+  add(heads, tabSet, tabCon); add(sheetBox, grip, heads, track); sheet.appendChild(sheetBox); document.body.appendChild(sheet);
+  function sheetPage(i) { track.scrollTo({ left: i * track.clientWidth, behavior: 'smooth' }); markSheet(i); }
+  function markSheet(i) { tabSet.classList.toggle('on', i === 0); tabCon.classList.toggle('on', i === 1); if (i === 1) AX.renderConsole(); }
+  track.addEventListener('scroll', function () {
+    var i = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+    if (tabCon.classList.contains('on') !== (i === 1)) markSheet(i);
+  });
+  function openSheet() {
+    clearTimeout(sheetTimer);
+    if (!track.firstChild) add(track, document.getElementById('tab-engine'), document.getElementById('tab-console'));
+    Array.prototype.forEach.call(track.children, function (x) { x.classList.add('on'); });
+    tabSet.textContent = tr('Engine settings');
+    AX.renderEngine();
+    sheet.hidden = false; void sheet.offsetWidth; sheet.classList.add('open');
+    track.scrollLeft = 0; markSheet(0);
+  }
+  function closeSheet() {
+    sheet.classList.remove('open'); sheetBox.style.transform = '';
+    clearTimeout(sheetTimer); sheetTimer = setTimeout(function () { sheet.hidden = true; }, 260);
+  }
+  sheet.onclick = function (e) { if (e.target === sheet) closeSheet(); };
+  var pull = null;
+  grip.addEventListener('pointerdown', function (e) { pull = e.clientY; try { grip.setPointerCapture(e.pointerId); } catch (_) {} });
+  grip.addEventListener('pointermove', function (e) { if (pull !== null) sheetBox.style.transform = 'translateY(' + Math.max(0, e.clientY - pull) + 'px)'; });
+  grip.addEventListener('pointerup', function (e) { if (pull === null) return; var d = e.clientY - pull; pull = null; if (d > 90 || Math.abs(d) < 6) closeSheet(); else sheetBox.style.transform = ''; });
+  grip.addEventListener('pointercancel', function () { pull = null; sheetBox.style.transform = ''; });
 
   /* --------------------------------------------------------------- impor */
   function renderImport() {
@@ -485,7 +556,7 @@
     name.id = 'pName'; name.value = store('userName', 'User'); name.maxLength = 24;
     name.onchange = function () { keep('userName', name.value.trim() || 'User'); render(); };
     var who = el('div', 'p-who');
-    add(who, el('span', 'p-av', '♞\\uFE0E'), name, el('small', '', tr('Stockfish 19 Analyzer player · tap the name to change it')));
+    add(who, el('span', 'p-av', '♞\uFE0E'), name, el('small', '', tr('Stockfish 19 Analyzer player · tap the name to change it')));
     root.appendChild(who);
 
     var n = { win:0, draw:0, loss:0 };
@@ -619,7 +690,9 @@
     render: function () { if (!root.hidden) render(); chrome(); },
     back: function () {
       if (!modal.hidden) { closeModal(); return true; }
-      if (root.hidden) { document.body.classList.remove('adv'); show('main'); return true; }
+      if (sheet.classList.contains('open')) { closeSheet(); return true; }
+      if (root.hidden) { show('main'); return true; }
+      if (view === 'review' && fromBoard) { toBoard(); return true; }
       if (view !== 'main') { show('main'); return true; }
       return false;
     }
@@ -628,6 +701,7 @@
 
   if (!window.__NOHOME && !document.documentElement.classList.contains('float')) {
     document.body.classList.add('ui2');
-    show('main'); chrome(); setTimeout(function () { if (store('autoUpdateCheck', true)) checkUpdate(false); }, 2000);
+    show('main'); chrome();
+    document.documentElement.classList.remove('boot'); setTimeout(function () { if (store('autoUpdateCheck', true)) checkUpdate(false); }, 2000);
   }
 })();
