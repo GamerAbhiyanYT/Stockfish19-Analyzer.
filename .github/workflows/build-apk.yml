@@ -38,6 +38,13 @@ jobs:
           node --check app/src/main/assets/www/classification-v3.js
           node tools/classification_v3_test.js
           node --check app/src/main/assets/www/assets.js
+          node --check app/src/main/assets/www/i18n.js
+          node --check app/src/main/assets/www/ui.js
+          node --check app/src/main/assets/www/scan.js
+          node --check app/src/main/assets/www/study.js
+          node --check app/src/main/assets/www/lessons.js
+          node --check app/src/main/assets/www/puzzles.js
+          node --check tools/home_test.js
           node tools/perft_test.js
           node tools/engine_test.js
           node tools/opening_test.js

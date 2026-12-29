@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 43;
     private static final String REPO_URL = "https://github.com/GamerAbhiyanYT/Stockfish19-Analyzer.";
     private ValueCallback<Uri[]> fileCallback;
-    private static final int BG = 0xFF0F1419;
+    private static final int BG = 0xFF06130D;
 
     private WebView web;
     private NetStore nets;

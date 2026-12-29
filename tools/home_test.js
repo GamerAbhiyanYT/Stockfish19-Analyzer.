@@ -71,7 +71,9 @@ const SHOTS = process.env.UISHOT;
   ok((await page.evaluate(() => window.AX.currentFen())).split(' ')[0] === want.split(' ')[0], 'posisi editor dibuka di papan');
   ok(!(await page.evaluate(() => document.body.classList.contains('botgame'))), 'mode bot mati setelah papan baru');
 
-  await page.click('#bHome'); await page.click('#hmReview'); await page.fill('#hmPgn', '[White "A"]\n[Black "B"]\n\n1.f3 e5 2.g4 Qh4# 0-1'); await page.click('#impGo');
+  await page.click('#bHome'); await page.click('#hmReview');
+  ok(!(await vis('#home')) && await vis('#board') && !(await vis('#hmPgn')), 'Game Review langsung ke papan');
+  await page.click('#bImport'); await page.fill('#hmPgn', '[White "A"]\n[Black "B"]\n\n1.f3 e5 2.g4 Qh4# 0-1'); await page.click('#impGo');
   await page.waitForFunction(() => window.AXHome.history().some(e => e.white === 'A' && e.accuracy), null, { timeout: 60000 }).then(() => ok(true, 'review tersimpan dengan akurasi'), () => ok(false, 'review tersimpan dengan akurasi'));
   await shot('review');
 
@@ -104,13 +106,51 @@ const SHOTS = process.env.UISHOT;
   }
   ok(await page.evaluate(() => !!window.AX.store.get('lessons', {}).pawn), 'pelajaran pion selesai');
 
-  await home(); await page.click('#nav-profile'); ok(await vis('#pName'), 'layar Profile'); await shot('profile');
-  await page.click('#nav-settings'); ok(await vis('#sDepth') && await vis('#sHash'), 'layar Settings'); await shot('settings');
-  await page.click('#sLang'); ok((await page.textContent('#home h1')) === 'Settings' && (await page.textContent('#home')).includes('Mesin Stockfish'), 'bahasa Indonesia');
-  await page.click('#nav-main'); await shot('main_id');
+  await home(); await page.click('#nav-profile'); await page.waitForTimeout(550);
+  ok(await vis('#pName') && await vis('.p-accuracy') && await vis('.p-insights'), 'Profile menampilkan akurasi dan insight');
+  ok(!(await vis('.p-link')), 'Profile tidak memiliki tombol History');
+  await shot('profile');
+  const nb = await page.locator('#home .u-nav').boundingBox(), y = nb.y + nb.height / 2;
+  await page.mouse.move(nb.x + nb.width * 0.5, y); await page.mouse.down(); await page.mouse.move(nb.x + nb.width * 0.15, y, { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(550);
+  ok(await vis('#home.v-main'), 'tab bawah bisa digeser');
+  await page.click('#nav-settings'); await page.waitForTimeout(550);
+  ok(await vis('#sLiquid') && await vis('#sChat') && await vis('#sUpdates'), 'Settings hanya menampilkan pengaturan HomeScreen');
+  ok(!(await vis('#sDepth')) && !(await vis('#sHash')), 'pengaturan Stockfish tidak tampil di Home Settings');
+  await page.click('#sLiquid');
+  ok(await page.evaluate(() => document.querySelector('#home').classList.contains('liquid-off')), 'toggle background liquid berfungsi');
+  await shot('settings');
+  await page.click('#sLang');
+  ok((await page.textContent('#home h1')) === 'Pengaturan', 'bahasa Indonesia');
+  await page.click('#nav-main'); await page.waitForTimeout(550); await shot('main_id');
   await page.click('#mAbout'); ok((await page.textContent('#home')).includes('build 5'), 'Tentang Aplikasi'); await shot('about');
-  await page.evaluate(() => window.appBack()); await page.click('#nav-settings'); await page.click('#sAdvanced');
-  ok(await vis('[data-tab=console]'), 'pengaturan lanjutan dan konsol');
+  await page.evaluate(() => window.appBack());
+  await page.evaluate(() => window.AXHome.hide());
+  await page.click('#bEngine'); await page.waitForTimeout(400);
+  ok(await vis('#engSheet .sh-box') && await vis('#engineSettings'), 'pengaturan mesin naik dari bawah');
+  ok(!(await vis('#sectPlay')) && !(await vis('#langSel')), 'bahasa dan lawan mesin tidak ada di pengaturan mesin');
+  await shot('sheet');
+  await page.click('#shConsole'); await page.waitForTimeout(700);
+  ok(await page.evaluate(() => { const r = document.querySelector('#tab-console').getBoundingClientRect(); return Math.abs(r.left) < 3 && r.width > 300; }) && (await page.textContent('#conLog')).includes('uciok'), 'konsol di sebelah kanan');
+  await shot('console');
+  await page.fill('#conIn', 'd'); await page.press('#conIn', 'Enter'); await page.waitForTimeout(300);
+  ok((await page.textContent('#conLog')).includes('Fen'), 'perintah konsol jalan');
+  ok(await page.evaluate(() => window.appBack()), 'tombol kembali menutup lembar'); await page.waitForTimeout(400);
+  ok(!(await vis('#engSheet')), 'lembar tertutup');
+  await home(); await page.click('#hmBots'); await page.click('#home [data-seg=skill]'); await page.fill('#botSkill', '7'); await page.click('#home [data-seg=depth]');
+  await page.click('#botStart'); await page.evaluate(() => { document.querySelector('#manualMove').value = 'e4'; document.querySelector('#bAddMove').click(); }); await page.waitForTimeout(1500);
+  ok(await page.evaluate(() => window.__sent.some(c => c === 'setoption name Skill Level value 7') && window.__sent.includes('go depth 12')), 'bot kustom memakai Skill Level dan depth');
+  await home(); await page.click('#hmReview'); await page.click('#uiModal .u-cta');
+  ok(await vis('#board') && !(await page.evaluate(() => document.body.classList.contains('botgame'))), 'Game Review saat bermain: akhiri lalu analisis');
+
+  // Saat dimuat, papan tidak boleh terlihat sebelum layar Main siap.
+  const p2 = await b.newPage();
+  await p2.addInitScript(() => { window.__NOHOME = false; });
+  await p2.addInitScript({ path: path.join(__dirname, 'mock_android.js') });
+  await p2.route('**/ui.js', r => setTimeout(() => r.continue(), 800));
+  await p2.goto('file://' + path.join(__dirname, '../app/src/main/assets/www/index.html'), { waitUntil: 'commit' });
+  await p2.waitForSelector('#app', { state: 'attached' });
+  ok(await p2.evaluate(() => getComputedStyle(document.querySelector('#app')).visibility === 'hidden'), 'papan tersembunyi selama memuat');
+  await p2.waitForSelector('#home.v-main'); await p2.close();
   ok(errs.length === 0, 'tanpa galat JS ' + errs.join(' | '));
   await b.close(); process.exit(bad ? 1 : 0);
 })();

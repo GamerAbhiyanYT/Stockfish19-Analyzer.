@@ -23,7 +23,8 @@ official, unmodified source (tag `sf_19`) with the Android NDK.
   several minutes.
 - **Make a FEN:** place pieces by hand, or scan a screenshot of a flat digital board (check the result before using it).
 - **Language:** the app starts in English. Indonesian can be selected in **Settings**.
-- **Floating window:** **Settings** → **Floating window**. Android will ask for the "display over other apps" permission.
+- **Engine settings and console:** on the Game review board, tap **Engine settings**. Swipe left for the console.
+- **Floating window:** **Game review** → **Engine settings** → **Open Floating Window**. Android will ask for the "display over other apps" permission.
 
 ## Features
 
@@ -53,7 +54,7 @@ foreground service permissions are only used for the floating window.
 
 Open an [issue](https://github.com/GamerAbhiyanYT/Stockfish19-Analyzer./issues) and include your phone model, Android
 version, release number (for example `apk-build-128`), the PGN or FEN, steps to reproduce, and a screenshot or the
-contents of the **Console** tab.
+contents of the **Console** (Game review → Engine settings → swipe left).
 
 Please use this app for study and reviewing your games. Using engine help while playing against other people breaks
 fair-play rules.
