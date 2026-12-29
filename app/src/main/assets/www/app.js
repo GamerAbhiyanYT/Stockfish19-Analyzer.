@@ -573,6 +573,7 @@
     var mover = game.pos.turn;
     moveHint = { from: m.from, to: m.to, isFromDrag: !!isFromDrag, tilt: Number(dragTilt) || 0, promo: !!m.promo };
     game.play(m);
+    if (clockOn() && S.play.inc && !game.status()) clock[mover === 0 ? 'w' : 'b'] += Number(S.play.inc) * 1000;
     var sl = moveSfxFor(m, mover);
     if (soundKind === 'premove' && sl[0] === 'move-self') sl = ['premove'];
     playSfxList(sl);
@@ -1693,8 +1694,8 @@
     var j = jobBase('play');
     j.bot = b; j.cands = [];
     j.go = b.depth ? 'depth ' + b.depth : 'movetime ' + b.time;
-    j.options = { MultiPV: b.multipv || 1, UCI_LimitStrength: b.elo ? 'true' : 'false', 'Skill Level': b.skill !== undefined && !b.multipv ? b.skill : 20 };
-    if (b.elo) j.options.UCI_Elo = b.elo;
+    j.options = { MultiPV: b.multipv || 1, UCI_LimitStrength: b.uciElo ? 'true' : 'false', 'Skill Level': b.multipv ? 0 : 20 };
+    if (b.uciElo) j.options.UCI_Elo = b.uciElo;
     return j;
   }
   // Level bawah: sesekali langkah acak, selebihnya pilih di antara kandidat yang tidak terlalu jauh dari yang terbaik.
@@ -1845,6 +1846,15 @@
     if (over) saveCurrent();
     var b = $('#bBotReview');
     if (b) b.hidden = !over;
+    if (window.AXHome && window.AXHome.gameTick) window.AXHome.gameTick(botInfo(over));
+  }
+  function botInfo(over) {
+    var bot = curBot(); if (!bot) return { bot: false };
+    var last = game.index ? game.moves[game.index - 1] : null, st = game.status(), res = timeLoss || (agreedDraw ? '1/2-1/2' : st && st.result);
+    var me = userColorValue(), outcome = res === '1/2-1/2' ? 'draw' : (res === '1-0') === (me === 0) ? 'win' : 'loss';
+    return { bot: true, botName: bot.name, ply: game.index, total: game.moves.length, over: over, outcome: outcome, key: game.moves.map(function (m) { return m.uci; }).join(),
+      check: !!last && game.pos.inCheck(), capture: !!last && last.san.indexOf('x') >= 0, myTurn: game.pos.turn === me,
+      opening: game.index >= 3 && game.index <= 6 ? $('#openingName').textContent : '' };
   }
   function saveCurrent() { if (window.AXHome && game.moves.length) window.AXHome.saveEntry(snapshot()); }
   function snapshot() {
@@ -1853,7 +1863,9 @@
     var res = '*';
     if (st) res = game.pos.inCheck() && !game.pos.legalMoves().length ? (game.pos.turn === 0 ? '0-1' : '1-0') : '1/2-1/2';
     else if (game.headers && game.headers.Result) res = game.headers.Result;
+    if (timeLoss) res = timeLoss; else if (agreedDraw) res = '1/2-1/2';
     var e = { fen: game.startFen, moves: game.uciMoves(game.moves.length), white: names.white, black: names.black, result: res };
+    if (bot) e.me = S.play.color;
     if (review.done) {
       var acc = [0, 1].map(function (color) {
         var a = review.rows.filter(function (r) { return Number.isFinite(r.lossWp) && game.positionAt(r.index).turn === color; });
@@ -2417,16 +2429,29 @@
     S.play.on = false; S.play.bot = null; saveSettings(); this.hidden = true; syncBotUi(); renderEngineSettings();
     window.AX.tab('analysis'); startReview();
   };
+  function reviewBot() { $('#bBotReview').onclick.call($('#bBotReview')); }
   window.AX = {
+    reviewBot: reviewBot, openFloat: function () { $('#bFloat').onclick(); }, offerDraw: function () { offerDraw(); }, sound: function (n) { playSound(n); },
+    engineReady: function () { return !!engineReady; },
+    botName: function () { var b = curBot(); return b ? b.name : ''; }, botId: function () { return curBot() ? S.play.bot : ''; },
+    build: function () { return A && A.appBuild ? Number(A.appBuild()) : 0; },
+    version: function () { var n = A && A.appBuild ? Number(A.appBuild()) : 0; return n > 1 ? 'build ' + n : 'dev'; },
+    openUrl: function (u) { if (A && A.openUrl) A.openUrl(u); else window.open(u, '_blank'); },
+    setLanguage: function (l) { applyLanguage(l, true); },
+    engineSettings: function () { return { depth: Number($('#reviewDepth').value), multipv: S.multipv, threads: S.threads, hash: S.hash, cores: (A && A.cores && A.cores()) || navigator.hardwareConcurrency || 4 }; },
+    setEngine: function (k, v) {
+      if (k === 'depth') { var sel = $('#reviewDepth'); sel.value = String(v); if (sel.value !== String(v)) { var o = document.createElement('option'); o.value = v; o.textContent = v; sel.appendChild(o); sel.value = String(v); } sel.dispatchEvent(new Event('change')); return; }
+      S[k] = v; settingChanged(true); renderEngineSettings();
+    },
     store: store, toast: toast, pieceNode: pieceNode, copy: copyText, startReview: startReview, snapshot: snapshot,
     newGame: function (fen) { saveCurrent(); var ok = newGame(fen); if (ok) { S.flip = !!fen && fen.split(' ')[1] === 'b'; saveSettings(); layoutBoard(); renderBoard(); } return ok; },
     moveCount: function () { return game.moves.length; },
     currentFen: function () { return game.pos.fen(); },
     tab: function (name) { var b = document.querySelector('#tabs [data-tab="' + name + '"]'); if (b) b.click(); },
-    startBot: function (b, color) {
+    startBot: function (b, color, minutes, inc) {
       if (!engineReady) { toast(tr('The engine is still loading')); return false; }
       saveCurrent(); newGame();
-      S.play.on = true; S.play.bot = b.id; S.play.color = color; S.flip = color === 'b'; saveSettings();
+      S.play.on = true; S.play.bot = b.id; S.play.color = color; S.play.clock = minutes || 0; S.play.inc = inc || 0; S.flip = color === 'b'; saveSettings();
       layoutBoard(); resetClock(); soundStart(); renderEngineSettings(); afterChange();
       return true;
     },
