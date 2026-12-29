@@ -147,46 +147,144 @@
     return row;
   }
   function render() {
-    root.textContent = ''; root.className = 'v-' + view;
+    // Nav dibuat sekali dan dibiarkan di tempatnya; hanya isi layar yang dibuat ulang.
+    if (!navBar) { navBar = nav(); root.appendChild(navBar.el); }
+    Array.prototype.slice.call(root.childNodes).forEach(function (c) { if (c !== navBar.el) root.removeChild(c); });
+    root.className = 'v-' + view;
     root.classList.toggle('liquid-off', !store('homeLiquid', true));
     var fn = { main: renderMain, profile: renderProfile, settings: renderSettings, bots: renderBots, review: renderImport,
       history: renderHistory, editor: renderEditor, puzzles: renderPuzzles, learn: renderLearn, about: renderAbout }[view] || renderMain;
     fn();
-    if (NAV.indexOf(view) >= 0) root.appendChild(nav());
+    navBar.sync(view);
   }
+  var navBar = null;
+  // Navigasi bawah dengan lensa "liquid glass". Lensa digerakkan pegas lewat transform saja.
   function nav() {
-    var n = el('nav', 'u-nav'), drag = { active:false, startX:0, dx:0, moved:false };
-    var active = Math.max(0, NAV.indexOf(view));
-    n.style.setProperty('--nav-x', (active * 100) + '%');
-    [['main', 'home', 'Main'], ['profile', 'user', 'Profile'], ['settings', 'sliders', 'Settings']].forEach(function (it) {
-      var b = btn(view === it[0] ? 'on' : '', undefined, function () { show(it[0]); });
+    var PAD = 5, SLACK = 4, SLOP = 8, OPEN_MS = 400;
+    var n = el('nav', 'u-nav'), lens = el('span', 'u-lens'), tabs = [];
+    lens.setAttribute('aria-hidden', 'true'); n.appendChild(lens);
+    var x = { p: 0, v: 0, to: 0, k: 520, c: 40 }, sx = { p: 1, v: 0, to: 1, k: 700, c: 34 }, sy = { p: 1, v: 0, to: 1, k: 700, c: 34 };
+    var W = 0, T = 0, raf = 0, last = 0, press = null, timers = [], skipClick = 0, active = 0, shown = false;
+    var calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    [['main', 'home', 'Main'], ['profile', 'user', 'Profile'], ['settings', 'sliders', 'Settings']].forEach(function (it, i) {
+      var b = btn('', undefined, function () { if (Date.now() > skipClick) select(i); });   // papan ketik & pembaca layar
       b.id = 'nav-' + it[0]; b.dataset.nav = it[0];
-      add(b, icon(it[1]), el('small', '', it[2])); n.appendChild(b);
+      add(b, icon(it[1]), el('small', '', it[2])); n.appendChild(b); tabs.push(b);
     });
-    function point(e) {
-      var rect = n.getBoundingClientRect(), x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-      return Math.max(0, Math.min(2, Math.floor(x / (rect.width / 3))));
+
+    function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+    function measure() { var w = n.clientWidth - 2 * PAD; if (w > 0) { W = w; T = w / tabs.length; } return w > 0; }
+    function center(i) { return T * (i + 0.5); }
+    // Pusat lensa yang diizinkan untuk lebar skala s: lensa tidak pernah keluar dari bar.
+    function inside(c, s) { return clamp(c, T * s / 2 - SLACK, W - T * s / 2 + SLACK); }
+    function paint() {
+      if (!W) return;
+      lens.style.transform = 'translate3d(' + (inside(x.p, sx.p) - T / 2).toFixed(2) + 'px,0,0) scale(' + sx.p.toFixed(4) + ',' + sy.p.toFixed(4) + ')';
+    }
+    function snap(s) { s.p = s.to; s.v = 0; }
+    function step(s, dt) { s.v += (s.k * (s.to - s.p) - s.c * s.v) * dt; s.p += s.v * dt; }
+    function settled(s, eps) { return Math.abs(s.to - s.p) < eps && Math.abs(s.v) < eps * 20; }
+    function wake() { if (!raf) { last = 0; raf = requestAnimationFrame(tick); } }
+    function tick(now) {
+      var dt = last ? Math.min(0.048, (now - last) / 1000) : 0.016; last = now;
+      if (press && press.moved) follow(now);
+      for (var left = dt; left > 0; left -= 0.008) { var h = Math.min(0.008, left); step(x, h); step(sx, h); step(sy, h); }
+      if (press && press.moved) snap(x);        // saat digeser lensa menempel di jari, tanpa jeda
+      var done = !(press && press.moved) && settled(x, 0.3) && settled(sx, 0.002) && settled(sy, 0.002);
+      if (done) { snap(x); snap(sx); snap(sy); }
+      paint();
+      raf = done ? 0 : requestAnimationFrame(tick);
+    }
+    function shape(w, h, k, c) { sx.to = w; sy.to = h; sx.k = sy.k = k; sx.c = sy.c = c; }
+    function later(ms, fn) { timers.push(setTimeout(fn, ms)); }
+    function cancelTimers() { timers.forEach(clearTimeout); timers = []; }
+    function mark(cls, i) { tabs.forEach(function (b, j) { b.classList.toggle(cls, i === j); }); }
+
+    // Lensa meluncur ke tab i, meregang lalu memantul; tab baru dibuka setelahnya (sekali saja).
+    function select(i) {
+      cancelTimers(); measure();
+      active = i; mark('on', i); x.to = center(i);
+      if (calm.matches) { shape(1, 1, 700, 34); snap(x); snap(sx); snap(sy); paint(); if (view !== NAV[i]) show(NAV[i]); return; }
+      shape(1.15, 0.92, 900, 42);
+      later(120, function () { shape(1, 1, 420, 21); wake(); });
+      later(OPEN_MS, function () { if (view !== NAV[i]) show(NAV[i]); });
+      wake();
+    }
+
+    function fingerX(e) { return e.clientX - n.getBoundingClientRect().left - n.clientLeft - PAD; }
+    // Posisi dan bentuk lensa selama digeser.
+    function follow(now) {
+      var speed = press.speed * Math.exp(-Math.max(0, now - press.t) / 70);       // px/ms, mereda saat jari melambat
+      var t = calm.matches ? 0 : Math.min(1, speed / 1.2), w = 0.8 + 0.25 * t, h = 1.08 - 0.06 * t;
+      var lo = T * 0.4 - SLACK, hi = W - T * 0.4 + SLACK, f = press.x;
+      var over = f < lo ? lo - f : f > hi ? f - hi : 0;
+      if (over && !calm.matches) {                                                  // menabrak dinding: memipih
+        var q = Math.min(1, over / (T * 0.5));
+        w = 0.8 - 0.1 * q; h = 1.08 + 0.04 * q;
+      }
+      shape(w, h, 900, 45);
+      if (calm.matches) { sx.to = sy.to = 1; snap(sx); snap(sy); }
+      x.to = over ? (f < lo ? T * sx.p / 2 - SLACK : W - T * sx.p / 2 + SLACK) : f;   // sisi yang menyentuh tetap di dinding
+      snap(x);
+      mark('hot', clamp(Math.floor(inside(x.p, sx.p) / T), 0, tabs.length - 1));
+    }
+
+    function release() {
+      press = null; n.classList.remove('dragging'); mark('hot', -1);
+      x.k = 520; x.c = 40; skipClick = Date.now() + 450;
     }
     n.addEventListener('pointerdown', function (e) {
-      if (e.button !== undefined && e.button !== 0) return;
-      drag.active = true; drag.startX = e.clientX; drag.dx = 0; drag.moved = false;
+      if (press || (e.button !== undefined && e.button > 0) || !measure()) return;
+      cancelTimers();
+      var f = fingerX(e);
+      press = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: f, t: performance.now(), speed: 0, moved: false };
+      try { n.setPointerCapture(e.pointerId); } catch (_) {}
+      x.to = inside(f, 0.8);
+      if (calm.matches) { snap(x); paint(); } else { shape(0.8, 1.08, 700, 34); wake(); }
     });
     n.addEventListener('pointermove', function (e) {
-      if (!drag.active) return;
-      drag.dx = e.clientX - drag.startX;
-      if (Math.abs(drag.dx) > 8 && !drag.moved) { drag.moved = true; try { n.setPointerCapture(e.pointerId); } catch (_) {} }
-      if (!drag.moved) return;
-      n.style.setProperty('--nav-drag', drag.dx + 'px');
+      if (!press || e.pointerId !== press.id) return;
+      var f = fingerX(e), now = performance.now();
+      if (!press.moved && Math.hypot(e.clientX - press.x0, e.clientY - press.y0) < SLOP) return;
+      press.speed = Math.abs(f - press.x) / Math.max(8, now - press.t);
+      press.x = f; press.t = now;
+      if (!press.moved) { press.moved = true; n.classList.add('dragging'); }
+      follow(now); paint(); wake();
     });
-    function finish(e) {
-      if (!drag.active) return;
-      var wasMoved = drag.moved, next = point(e);
-      drag.active = false; n.style.setProperty('--nav-drag', '0px');
-      if (wasMoved) { e.preventDefault(); e.stopPropagation(); show(NAV[next]); }
+    n.addEventListener('pointerup', function (e) {
+      if (!press || e.pointerId !== press.id) return;
+      var i;
+      if (press.moved) i = Math.round(inside(x.p, sx.p) / T - 0.5);     // tab terdekat dari posisi terakhir lensa
+      else i = Math.floor(fingerX(e) / T);
+      release(); select(clamp(i, 0, tabs.length - 1));
+    });
+    function abort(e) {
+      if (!press || e.pointerId !== press.id) return;
+      release(); x.to = center(active); shape(1, 1, 420, 24); wake();
     }
-    n.addEventListener('pointerup', finish);
-    n.addEventListener('pointercancel', function () { drag.active = false; n.style.setProperty('--nav-drag', '0px'); });
-    return n;
+    n.addEventListener('pointercancel', abort);
+    n.addEventListener('lostpointercapture', abort);
+    n.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    window.addEventListener('resize', function () { if (measure()) { x.to = center(active); snap(x); paint(); } });
+
+    return {
+      el: n,
+      // Dipanggil setiap layar dirender: samakan nav dengan layar, tanpa membuat ulang.
+      sync: function (v) {
+        var i = NAV.indexOf(v);
+        n.hidden = i < 0;
+        if (i < 0) { cancelTimers(); shown = false; return; }
+        if (press) return;
+        var changed = i !== active;
+        if (changed) cancelTimers();
+        active = i; mark('on', i);
+        if (!measure()) { requestAnimationFrame(function () { if (measure()) { x.to = center(active); snap(x); paint(); } }); return; }
+        x.to = center(i);
+        if (!shown || calm.matches) { shape(1, 1, 700, 34); snap(x); snap(sx); snap(sy); paint(); } else if (changed) wake(); else paint();
+        shown = true;
+      }
+    };
   }
 
   /* ---------------------------------------------------------------- Main */

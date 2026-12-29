@@ -26,9 +26,6 @@ body.ui2 button { border-radius: 14px; }
 .u-seg { display: flex; gap: 8px; margin: 0 0 12px; }
 #home .u-seg button { flex: 1; min-height: 46px; font-size: 13px; font-weight: 700; }
 #home .u-seg button.on, #home .b-opts button.on { background: var(--accent); color: #052414; border-color: var(--accent); }
-.u-nav { position: fixed; left: 16px; right: 16px; bottom: calc(10px + env(safe-area-inset-bottom)); display: flex; gap: 6px; padding: 7px; border-radius: 40px; background: rgba(40,66,53,.92); border: 1px solid rgba(255,255,255,.18); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
-#home .u-nav button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; background: none; border: 1px solid transparent; border-radius: 34px; padding: 8px; color: var(--muted); }
-#home .u-nav button.on { background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.2); color: var(--accent); }
 /* Main */
 .m-top { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; margin-bottom: 14px; }
 .m-hello { font-size: 17px; font-weight: 700; margin-bottom: 6px; }
@@ -195,38 +192,37 @@ body.botgame #board .feedback-icon { display: none; }
 #home.v-main > :not(.u-nav),#home.v-profile > :not(.u-nav){position:relative;z-index:1}
 #home.v-main > .u-nav,#home.v-profile > .u-nav{z-index:50}
 
-/* A shorter floating glass capsule; the active tab is a draggable glass lens. */
+/* Kapsul navigasi mengambang; lensa kaca (.u-lens) digerakkan dari ui.js lewat transform. */
 .u-nav{
-  --nav-x:0%;--nav-drag:0px;
-  z-index:50;height:66px;align-items:stretch;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
-  gap:3px;padding:5px;border-radius:36px;
+  position:fixed;left:16px;right:16px;bottom:calc(10px + env(safe-area-inset-bottom));
+  z-index:50;height:66px;box-sizing:border-box;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  padding:5px;border-radius:36px;
   background:linear-gradient(135deg,rgba(207,255,227,.17),rgba(35,91,65,.3) 48%,rgba(5,25,17,.62));
   border:1px solid rgba(198,255,224,.25);
   box-shadow:0 10px 32px rgba(0,0,0,.34),inset 0 1px 0 rgba(255,255,255,.2),inset 0 -1px 0 rgba(255,255,255,.05);
   -webkit-backdrop-filter:blur(24px) saturate(1.5);backdrop-filter:blur(24px) saturate(1.5);
-  touch-action:pan-y;user-select:none;-webkit-user-select:none;
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
 }
-.u-nav::before{
-  content:"";position:absolute;z-index:0;left:5px;top:5px;bottom:5px;
-  width:calc((100% - 10px)/3);border-radius:30px;
-  background:linear-gradient(145deg,rgba(232,255,242,.34),rgba(106,184,143,.17));
-  border:1px solid rgba(225,255,237,.42);
-  box-shadow:inset 0 1px 1px rgba(255,255,255,.32),0 4px 15px rgba(0,0,0,.18),0 0 18px rgba(105,240,164,.08);
-  -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);
-  transform:translate3d(calc(var(--nav-x) + var(--nav-drag)),0,0);
-  transition:transform .32s cubic-bezier(.2,.8,.2,1);
-  pointer-events:none;
+.u-nav[hidden]{display:none}
+.u-lens{
+  position:absolute;z-index:0;left:5px;top:5px;bottom:5px;width:calc((100% - 10px)/3);
+  border-radius:999px;pointer-events:none;will-change:transform;
+  background:linear-gradient(180deg,rgba(232,255,242,.26),rgba(150,224,186,.12) 45%,rgba(106,184,143,.16));
+  border:1px solid rgba(225,255,237,.34);border-top-color:rgba(255,255,255,.7);
+  box-shadow:inset 0 1px 1px rgba(255,255,255,.4),0 6px 16px rgba(0,0,0,.26),0 0 18px rgba(105,240,164,.1);
+  -webkit-backdrop-filter:blur(10px) saturate(1.4);backdrop-filter:blur(10px) saturate(1.4);
 }
-.u-nav:active::before{transition-duration:.06s}
 #home .u-nav button{
-  z-index:1;min-width:0;min-height:0;height:54px;padding:4px 2px;
-  gap:1px;border:0!important;border-radius:28px;background:transparent!important;
-  color:rgba(220,242,228,.72);font-size:12px;transition:color .2s ease,transform .2s ease;
+  position:relative;z-index:1;min-width:0;min-height:0;height:54px;padding:4px 2px;margin:0;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+  border:0;border-radius:28px;background:transparent;box-shadow:none;transform:none;
+  color:rgba(220,242,228,.72);font-size:12px;transition:color .15s ease;-webkit-tap-highlight-color:transparent;
 }
-#home .u-nav button.on{color:#8df4b5;box-shadow:none}
-#home .u-nav button:active{transform:scale(.96)}
-#home .u-nav .ic{width:23px;height:23px}
-#home .u-nav small{font-size:11px;font-weight:650;line-height:1.1}
+#home .u-nav button.on,#home .u-nav button.hot{color:#7bf0a8}
+#home .u-nav.dragging button.on:not(.hot){color:rgba(220,242,228,.72)}
+#home .u-nav button:focus-visible{outline:2px solid #7bf0a8;outline-offset:-2px}
+#home .u-nav .ic{width:23px;height:23px;pointer-events:none}
+#home .u-nav small{font-size:11px;font-weight:650;line-height:1.1;pointer-events:none}
 
 /* Hero app information illustration */
 .m-hero{

@@ -106,14 +106,14 @@ const SHOTS = process.env.UISHOT;
   }
   ok(await page.evaluate(() => !!window.AX.store.get('lessons', {}).pawn), 'pelajaran pion selesai');
 
-  await home(); await page.click('#nav-profile');
+  await home(); await page.click('#nav-profile'); await page.waitForTimeout(550);
   ok(await vis('#pName') && await vis('.p-accuracy') && await vis('.p-insights'), 'Profile menampilkan akurasi dan insight');
   ok(!(await vis('.p-link')), 'Profile tidak memiliki tombol History');
   await shot('profile');
   const nb = await page.locator('#home .u-nav').boundingBox(), y = nb.y + nb.height / 2;
-  await page.mouse.move(nb.x + nb.width * 0.5, y); await page.mouse.down(); await page.mouse.move(nb.x + nb.width * 0.15, y, { steps: 8 }); await page.mouse.up();
+  await page.mouse.move(nb.x + nb.width * 0.5, y); await page.mouse.down(); await page.mouse.move(nb.x + nb.width * 0.15, y, { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(550);
   ok(await vis('#home.v-main'), 'tab bawah bisa digeser');
-  await page.click('#nav-settings');
+  await page.click('#nav-settings'); await page.waitForTimeout(550);
   ok(await vis('#sLiquid') && await vis('#sChat') && await vis('#sUpdates'), 'Settings hanya menampilkan pengaturan HomeScreen');
   ok(!(await vis('#sDepth')) && !(await vis('#sHash')), 'pengaturan Stockfish tidak tampil di Home Settings');
   await page.click('#sLiquid');
@@ -121,7 +121,7 @@ const SHOTS = process.env.UISHOT;
   await shot('settings');
   await page.click('#sLang');
   ok((await page.textContent('#home h1')) === 'Pengaturan', 'bahasa Indonesia');
-  await page.click('#nav-main'); await shot('main_id');
+  await page.click('#nav-main'); await page.waitForTimeout(550); await shot('main_id');
   await page.click('#mAbout'); ok((await page.textContent('#home')).includes('build 5'), 'Tentang Aplikasi'); await shot('about');
   await page.evaluate(() => window.appBack());
   await page.evaluate(() => window.AXHome.hide());
