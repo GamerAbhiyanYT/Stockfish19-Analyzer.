@@ -134,6 +134,7 @@
   }
   function render() {
     root.textContent = ''; root.className = 'v-' + view;
+    root.classList.toggle('liquid-off', !store('homeLiquid', true));
     var fn = { main: renderMain, profile: renderProfile, settings: renderSettings, bots: renderBots, review: renderImport,
       history: renderHistory, editor: renderEditor, puzzles: renderPuzzles, learn: renderLearn, about: renderAbout }[view] || renderMain;
     fn();
