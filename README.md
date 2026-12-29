@@ -17,13 +17,13 @@ official, unmodified source (tag `sf_19`) with the Android NDK.
 
 ## How to use
 
-- **Language:** the app starts in English. Indonesian can be selected in the **Settings** tab.
-- **Analyze a position:** play moves on the board. The evaluation, engine lines and suggestion arrows update while
-  Live Analysis is on.
-- **Review a game:** in the **Moves** tab, paste a PGN and load it. Then open the **Analysis** tab and tap
-  **Analyze the whole game**. Wait for the summary table; on a slow phone this can take several minutes.
-- **Floating window:** **Settings** tab → **Open Floating Window**. Android will ask for the "display over other apps"
-  permission.
+- **Main screen:** shortcuts to Play bot, Game review, Make FEN, Puzzles and Learn. **Profile** and **Settings** are in the
+  bottom bar.
+- **Review a game:** tap **Game review**, paste a PGN and tap **Analyze the whole game**. On a slow phone this can take
+  several minutes.
+- **Make a FEN:** place pieces by hand, or scan a screenshot of a flat digital board (check the result before using it).
+- **Language:** the app starts in English. Indonesian can be selected in **Settings**.
+- **Floating window:** **Settings** → **Floating window**. Android will ask for the "display over other apps" permission.
 
 ## Features
 
@@ -32,6 +32,10 @@ official, unmodified source (tag `sf_19`) with the Android NDK.
   Brilliant, Great, Tricky, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder and Forced.
 - A short Coach card and a classification badge on the piece that just moved.
 - Opening names (from Lichess data).
+- Four bot opponents plus a custom-strength bot, with time controls.
+- Puzzles with a local rating, and short lessons from piece movement to openings, gambits and endgames.
+- Saved game history, profile statistics and a board editor that builds a FEN.
+- A notice when a newer release is available on GitHub.
 - Play against the engine, with limited strength (Elo or Skill Level) and an optional clock.
 - Engine settings (Lines, Threads, Hash and other UCI options), custom `.nnue` networks and a UCI console.
 - PGN/FEN import, export and copy, board flip and sound effects.
@@ -42,7 +46,7 @@ official, unmodified source (tag `sf_19`) with the Android NDK.
 
 ## Privacy and permissions
 
-The app does not request internet access; all analysis runs on your phone. The "display over other apps" and
+Internet access is used only to check GitHub for a newer release; all analysis runs on your phone. The "display over other apps" and
 foreground service permissions are only used for the floating window.
 
 ## Report a problem

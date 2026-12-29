@@ -6,7 +6,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
-    <!-- Tidak butuh izin apa pun: mesin dan jaringan NNUE ada di dalam aplikasi. -->
+    <!-- Internet hanya untuk memeriksa rilis baru di GitHub. Analisis tetap berjalan sepenuhnya di perangkat. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:allowBackup="false"

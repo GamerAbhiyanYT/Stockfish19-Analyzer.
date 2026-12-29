@@ -5,6 +5,7 @@
 package com.gamerabhiyan.stockfish;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -19,6 +20,8 @@ import android.os.Looper;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
@@ -34,6 +37,9 @@ import java.util.List;
 public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 41;
     private static final int REQ_OVERLAY = 42;
+    private static final int REQ_FILE = 43;
+    private static final String REPO_URL = "https://github.com/GamerAbhiyanYT/Stockfish19-Analyzer.";
+    private ValueCallback<Uri[]> fileCallback;
     private static final int BG = 0xFF0F1419;
 
     private WebView web;
@@ -71,11 +77,38 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);          // android_asset tetap bisa dibuka
-        s.setAllowContentAccess(false);
+        s.setAllowContentAccess(false);       // berkas yang dipilih pengguna tetap bisa dibaca lewat pemilih berkas
         s.setSupportZoom(false);
         s.setBuiltInZoomControls(false);
         web.addJavascriptInterface(new Js(), "Android");
+        // <input type="file"> (pindai gambar papan) butuh pemilih berkas dari sisi Android.
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                fileCallback = callback;
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("image/*");
+                try {
+                    startActivityForResult(i, REQ_FILE);
+                } catch (ActivityNotFoundException e) {
+                    fileCallback = null;
+                    return false;
+                }
+                return true;
+            }
+        });
         web.loadUrl("file:///android_asset/www/index.html");
+    }
+
+    // Tombol kembali: biarkan halaman menutup layar/beranda dulu; keluar hanya bila sudah di beranda.
+    @Override
+    public void onBackPressed() {
+        if (web == null) { super.onBackPressed(); return; }
+        web.evaluateJavascript("window.appBack ? window.appBack() : false", value -> {
+            if (!"true".equals(value)) MainActivity.super.onBackPressed();
+        });
     }
 
     @Override
@@ -150,6 +183,11 @@ public class MainActivity extends Activity {
         if (req == REQ_OVERLAY) {
             if (Settings.canDrawOverlays(this)) openFloatingAnalysis();
             else Toast.makeText(this, Lang.t(this, "Floating window permission was not granted.", "Izin jendela mengambang belum diberikan."), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (req == REQ_FILE) {
+            if (fileCallback != null) fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+            fileCallback = null;
             return;
         }
         if (req != REQ_IMPORT) return;
@@ -285,6 +323,24 @@ public class MainActivity extends Activity {
                 return "";
             CharSequence t = cm.getPrimaryClip().getItemAt(0).coerceToText(MainActivity.this);
             return t == null ? "" : t.toString();
+        }
+
+        @JavascriptInterface
+        public int appBuild() {
+            return BuildConfig.VERSION_CODE;
+        }
+
+        /** Hanya membuka halaman repo aplikasi ini di peramban. */
+        @JavascriptInterface
+        public void openUrl(String url) {
+            if (url == null || !(url.equals(REPO_URL) || url.startsWith(REPO_URL + "/"))) return;
+            main.post(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (ActivityNotFoundException e) {
+                    Toast.makeText(MainActivity.this, Lang.t(MainActivity.this, "No browser found.", "Peramban tidak ditemukan."), Toast.LENGTH_SHORT).show();
+                }
+            });
         }
 
         // Dipanggil tombol "Buka Jendela Float" di tab Pengaturan.

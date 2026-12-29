@@ -551,7 +551,7 @@
     if (side === me && clock[me] <= 10000 && clock[me] > 0 && !clock.warned) { clock.warned = true; playSound('tenseconds'); }
     if (side !== me) clock.warned = clock.warned && clock[me] <= 10000;
     if (clock[side] <= 0) {
-      timeLoss = side === 'w' ? '0-1' : '1-0'; S.play.on = false; saveSettings();
+      timeLoss = side === 'w' ? '0-1' : '1-0'; saveCurrent(); document.body.classList.remove('botgame'); S.play.on = false; saveSettings();
       playSound('game-end'); toast(tr('Time is up!'), 2200); renderEngineSettings(); scheduleEngine();
     }
     renderClocks(); renderStatus();
@@ -564,7 +564,7 @@
     var engCp = rec && Number.isFinite(rec.white) ? rec.white * (eColor === 0 ? 1 : -1) : null;
     setTimeout(function () {
       if (engCp !== null && engCp <= 30 && game.moves.length >= 20) {
-        agreedDraw = true; S.play.on = false; saveSettings(); playSound('game-end');
+        agreedDraw = true; saveCurrent(); document.body.classList.remove('botgame'); S.play.on = false; saveSettings(); playSound('game-end');
         toast(tr('Draw agreed'), 2000); renderEngineSettings(); scheduleEngine(); renderStatus();
       } else toast(tr('The engine declined the draw'), 2000);
     }, 700);
@@ -573,6 +573,7 @@
     var mover = game.pos.turn;
     moveHint = { from: m.from, to: m.to, isFromDrag: !!isFromDrag, tilt: Number(dragTilt) || 0, promo: !!m.promo };
     game.play(m);
+    if (clockOn() && S.play.inc && !game.status()) clock[mover === 0 ? 'w' : 'b'] += Number(S.play.inc) * 1000;
     var sl = moveSfxFor(m, mover);
     if (soundKind === 'premove' && sl[0] === 'move-self') sl = ['premove'];
     playSfxList(sl);
@@ -657,7 +658,7 @@
 
   function renderArrows() {
     while (arrowsEl.firstChild) arrowsEl.removeChild(arrowsEl.firstChild);
-    if (!S.arrows || game.status()) return;
+    if (!S.arrows || game.status() || botPlaying()) return;
     var u = null, color = ARROW_COLORS[0];
     if (povOn() && game.pos.turn !== userTurnValue()) color = ARROW_THREAT;   // giliran lawan: perkiraan balasan lawan (merah)
     if (S.arrowMode === 'alternative') {
@@ -1173,7 +1174,7 @@
     for (var i = 0; i < game.moves.length; i++) regradePly(i, all);
   }
 
-  function clsWanted() { return !!eng && engineReady && !review.active && !paused && (S.moveClassification !== false || S.arrowMode === 'alternative'); }
+  function clsWanted() { return !!eng && engineReady && !review.active && !paused && !botPlaying() && (S.moveClassification !== false || S.arrowMode === 'alternative'); }
 
   function mkClsTask(n, deep) {
     return { key: keyAt(n), fen: fenAt(n), moves: game.uciMoves(n), deep: deep, candidateUci: arguments.length > 2 ? arguments[2] : null, time: Math.round((deep ? CLS.TIME_DEEP : (n >= game.index - 1 ? CLS.TIME_NEW : CLS.TIME_OLD)) * (1 + 1.5 * (clsAttempts[keyAt(n) + (deep ? 'D' : 'S')] || 0))) };
@@ -1294,6 +1295,7 @@
     review.active = false; review.done = true; review.rows = [];
     for (var i = 0; i < review.moves.length; i++) review.rows.push(reviewRowFor(i));
     renderReview(); renderBoard(); renderMoves(); renderArrows();
+    if (window.AXHome) window.AXHome.saveEntry(snapshot());
     toast(tr('Analyzed {n} moves', { n: review.rows.length }));
     scheduleEngine();
   }
@@ -1522,6 +1524,10 @@
 
   function onInfo(job, info) {
     if (job.cancelled) return;
+    if (job.type === 'play' && job.bot && info.score && !info.score.bound && info.pv && info.pv.length) {
+      var sc = info.score, mate = sc.type === 'mate' ? sc.value : undefined;
+      job.cands[(info.multipv || 1) - 1] = { uci: info.pv[0], mate: mate, cp: reviewScore(sc, 0) };
+    }
     if (job.type === 'review') {
       if (info.score && !info.score.bound) {
         var reviewMpv = info.multipv || 1, reviewWhite = reviewScore(info.score, job.pos.turn);
@@ -1681,7 +1687,38 @@
     return j;
   }
 
+  // Bot aktif = main lawan bot: semua bantuan (panah, evaluasi, klasifikasi) disembunyikan sampai selesai.
+  function curBot() { return S.play.on && S.play.bot && window.AXHome ? window.AXHome.botById(S.play.bot) : null; }
+  function botPlaying() { return !!curBot() && !game.status() && !timeLoss && !agreedDraw; }
+  function makeBotJob(b) {
+    var j = jobBase('play');
+    j.bot = b; j.cands = [];
+    j.go = b.depth ? 'depth ' + b.depth : 'movetime ' + b.time;
+    j.options = { MultiPV: b.multipv || 1, UCI_LimitStrength: b.uciElo ? 'true' : 'false', 'Skill Level': b.multipv ? 0 : 20 };
+    if (b.uciElo) j.options.UCI_Elo = b.uciElo;
+    return j;
+  }
+  // Level bawah: sesekali langkah acak, selebihnya pilih di antara kandidat yang tidak terlalu jauh dari yang terbaik.
+  function botChoose(job, best) {
+    var b = job.bot, rnd = Math.random;
+    if (!b.multipv) return best;
+    var list = (job.cands || []).filter(function (c) { return c && c.uci; });
+    if (list.length && list[0].mate > 0 && list[0].mate <= 1) return best;            // mat satu langkah selalu diambil
+    if (rnd() < b.random) {
+      var legal = job.pos.legalMoves();
+      if (legal.length) return job.pos.moveUci(legal[Math.floor(rnd() * legal.length)]);
+    }
+    if (!list.length) return best;
+    var top = list[0].cp, pool = list.filter(function (c) { return top - c.cp <= b.window; });
+    var w = pool.map(function (c) { return Math.exp(-(top - c.cp) / (b.window / 2)); });
+    var sum = w.reduce(function (a, x) { return a + x; }, 0), r = rnd() * sum;
+    for (var i = 0; i < pool.length; i++) { r -= w[i]; if (r <= 0) return pool[i].uci; }
+    return best;
+  }
+
   function makePlayJob() {
+    var bot = curBot();
+    if (bot) return makeBotJob(bot);
     var j = jobBase('play'), p = S.play;
     j.go = p.mode === 'depth' ? 'depth ' + clamp(p.depth, 1, 60) : 'movetime ' + clamp(p.time, 100, 120000);
     j.options = { MultiPV: 1 };
@@ -1714,7 +1751,7 @@
     if (engineTurn) { eng.search(makePlayJob()); refreshUi(); return; }
     var task = nextClsTask(), wait = task ? liveWait() : Infinity;
     if (task && wait === 0) eng.search(makeClsJob(task));
-    else if (analyzing && !over) {
+    else if (analyzing && !over && !botPlaying()) {
       eng.search(makeAnalyzeJob());
       if (task && wait !== Infinity) clsTimer = setTimeout(clsKick, wait + 20);
     } else eng.stop();
@@ -1763,7 +1800,7 @@
     if (job.type === 'play') {
       var stale = job.moves.length !== game.index || game.index !== game.moves.length;
       if (!stale && mv && mv !== '(none)') {
-        var m = game.pos.parseUci(mv);
+        var m = game.pos.parseUci(job.bot ? botChoose(job, mv) : mv) || game.pos.parseUci(mv);
         if (m) { playMove(m, 'move-opponent'); if (premove) setTimeout(runPremove, 120); return; }
       }
     } else if (job.type === 'analyze') {
@@ -1803,6 +1840,41 @@
   }
 
   var restTimer = null, engineTimer = null;
+  function syncBotUi() {
+    document.body.classList.toggle('botgame', botPlaying());
+    var over = !!curBot() && !botPlaying() && game.index === game.moves.length;
+    if (over) saveCurrent();
+    var b = $('#bBotReview');
+    if (b) b.hidden = !over;
+    if (window.AXHome && window.AXHome.gameTick) window.AXHome.gameTick(botInfo(over));
+  }
+  function botInfo(over) {
+    var bot = curBot(); if (!bot) return { bot: false };
+    var last = game.index ? game.moves[game.index - 1] : null, st = game.status(), res = timeLoss || (agreedDraw ? '1/2-1/2' : st && st.result);
+    var me = userColorValue(), outcome = res === '1/2-1/2' ? 'draw' : (res === '1-0') === (me === 0) ? 'win' : 'loss';
+    return { bot: true, botName: bot.name, ply: game.index, total: game.moves.length, over: over, outcome: outcome, key: game.moves.map(function (m) { return m.uci; }).join(),
+      check: !!last && game.pos.inCheck(), capture: !!last && last.san.indexOf('x') >= 0, myTurn: game.pos.turn === me,
+      opening: game.index >= 3 && game.index <= 6 ? $('#openingName').textContent : '' };
+  }
+  function saveCurrent() { if (window.AXHome && game.moves.length) window.AXHome.saveEntry(snapshot()); }
+  function snapshot() {
+    var st = game.status(), bot = curBot(), names = { white: reviewPlayers.white, black: reviewPlayers.black };
+    if (bot) { var me = tr('You'); names = S.play.color === 'w' ? { white: me, black: bot.name } : { white: bot.name, black: me }; }
+    var res = '*';
+    if (st) res = game.pos.inCheck() && !game.pos.legalMoves().length ? (game.pos.turn === 0 ? '0-1' : '1-0') : '1/2-1/2';
+    else if (game.headers && game.headers.Result) res = game.headers.Result;
+    if (timeLoss) res = timeLoss; else if (agreedDraw) res = '1/2-1/2';
+    var e = { fen: game.startFen, moves: game.uciMoves(game.moves.length), white: names.white, black: names.black, result: res };
+    if (bot) e.me = S.play.color;
+    if (review.done) {
+      var acc = [0, 1].map(function (color) {
+        var a = review.rows.filter(function (r) { return Number.isFinite(r.lossWp) && game.positionAt(r.index).turn === color; });
+        return a.length ? (a.reduce(function (x, r) { return x + 100 * Math.exp(-0.065 * r.lossWp); }, 0) / a.length).toFixed(1) : '—';
+      });
+      e.accuracy = acc.join(' / ');
+    }
+    return e;
+  }
   function afterChange() {
     if (review.active) { review.active = false; if (eng) eng.stop(); }
     if (review.done && (review.fen !== game.startFen || review.moves.join(' ') !== game.uciMoves(game.moves.length).join(' '))) {
@@ -1811,6 +1883,7 @@
     selected = -1; selMoves = [];
     saveGame();
     an = freshAn();
+    syncBotUi();
     // Nilai yang sudah ada di cache (mis. dari Live Analysis posisi sebelumnya) langsung dipakai.
     regradeAll();
     renderBoard();
@@ -1891,6 +1964,7 @@
     if (clsTimer) { clearTimeout(clsTimer); clsTimer = 0; }
     review = { active: false, done: false, index: 0, scores: [], secondScores: [], best: [], rows: [], moves: [], fen: '', depth: 14 , lines: [] };
     reviewPlayers = { white: 'White', black: 'Black' };
+    S.play.bot = null; document.body.classList.remove('botgame');
     an = freshAn();
 
     selected = -1; selMoves = []; drag = null; promoPending = null; premove = null; premoveSel = -1; agreedDraw = false; timeLoss = null;
@@ -1959,6 +2033,7 @@
     var bs = $('#bSound'); if (bs) bs.title = tr(S.soundEnabled === false ? 'Unmute' : 'Mute');
     var bp = $('#bPlay'); if (bp) bp.title = tr(autoplay ? 'Pause' : 'Autoplay');
     refreshChip(); renderStatus(); renderMoves(); renderLines(); renderReview(); renderEngineSettings();
+    if (window.AXHome) window.AXHome.render();
     if (!A) $('#engVersion').textContent = tr('opened in a browser');
   }
   $('#langSel').value = I18N.getLang();
@@ -1972,12 +2047,13 @@
     else toast(tr('The floating window is only available in the Android app'));
   };
   $('#bNew').onclick = function () {
-    if (newGame()) { soundStart(); toast(tr('New board: back to the starting position')); }
+    saveCurrent(); if (newGame()) { soundStart(); toast(tr('New board: back to the starting position')); }
   };
   $('#bDraw').onclick = offerDraw;
   $('#bTakeback').onclick = function () {
     if (!game.moves.length) return;
-    game.goto(game.moves.length - 1);
+    var back = botPlaying() && game.pos.turn === userColorValue() ? 2 : 1;
+    game.goto(Math.max(0, game.moves.length - back));
     game.moves.length = game.index;
     afterChange();
   };
@@ -2110,7 +2186,7 @@
 
     var sP = section(tr('Play against the engine'));
     sP.appendChild(field(tr('Enable'), tr('The engine replies to each of your moves'), mkSwitch(S.play.on, function (v) {
-      S.play.on = v; if (v) { S.flip = S.play.color === 'b'; layoutBoard(); agreedDraw = false; premove = null; resetClock(); soundStart(); } saveSettings(); renderBoard(); scheduleEngine(); renderEngineSettings();
+      S.play.on = v; S.play.bot = null; syncBotUi(); if (v) { S.flip = S.play.color === 'b'; layoutBoard(); agreedDraw = false; premove = null; resetClock(); soundStart(); } saveSettings(); renderBoard(); scheduleEngine(); renderEngineSettings();
     })));
     sP.appendChild(field(tr('Clock'), tr('Plays a warning sound at 10 seconds'), mkSelect([[0, tr('Off')], [1, '1 min'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [15, '15 min']], S.play.clock || 0, function (v) { S.play.clock = Number(v); saveSettings(); resetClock(); })));
     sP.appendChild(field(tr('You play as'), null, mkSelect([['w', tr('White')], ['b', tr('Black')]], S.play.color, function (v) {
@@ -2341,6 +2417,62 @@
   // Pintu uji (hanya aktif bila halaman menyetel window.__AXTEST = {} sebelum memuat skrip).
   if (window.__AXTEST) window.__AXTEST = { gradeMove: gradeMove, wpOf: wpOf, v3: window.ClassificationV3, v4: window.ClassificationV4, isSacrifice: isSacrifice, game: function () { return game; },
     cache: function () { return evalCache; }, openingAt: openingAt, isBookMove: isBookMove, grades: function () { return moveGrades; }, CLS: CLS, regradeAll: regradeAll, keyAt: keyAt };
+
+  /* ------------------------------------------------------ API untuk home.js */
+  function useGame(g, white, black) {
+    saveCurrent(); newGame(g.startFen);
+    game = g; reviewPlayers = { white: white || 'White', black: black || 'Black' };
+    saveGame(); afterChange();
+  }
+  $('#bBotReview').onclick = function () {
+    saveCurrent();
+    S.play.on = false; S.play.bot = null; saveSettings(); this.hidden = true; syncBotUi(); renderEngineSettings();
+    window.AX.tab('analysis'); startReview();
+  };
+  function reviewBot() { $('#bBotReview').onclick.call($('#bBotReview')); }
+  window.AX = {
+    reviewBot: reviewBot, openFloat: function () { $('#bFloat').onclick(); }, offerDraw: function () { offerDraw(); }, sound: function (n) { playSound(n); },
+    engineReady: function () { return !!engineReady; },
+    botName: function () { var b = curBot(); return b ? b.name : ''; }, botId: function () { return curBot() ? S.play.bot : ''; },
+    build: function () { return A && A.appBuild ? Number(A.appBuild()) : 0; },
+    version: function () { var n = A && A.appBuild ? Number(A.appBuild()) : 0; return n > 1 ? 'build ' + n : 'dev'; },
+    openUrl: function (u) { if (A && A.openUrl) A.openUrl(u); else window.open(u, '_blank'); },
+    setLanguage: function (l) { applyLanguage(l, true); },
+    engineSettings: function () { return { depth: Number($('#reviewDepth').value), multipv: S.multipv, threads: S.threads, hash: S.hash, cores: (A && A.cores && A.cores()) || navigator.hardwareConcurrency || 4 }; },
+    setEngine: function (k, v) {
+      if (k === 'depth') { var sel = $('#reviewDepth'); sel.value = String(v); if (sel.value !== String(v)) { var o = document.createElement('option'); o.value = v; o.textContent = v; sel.appendChild(o); sel.value = String(v); } sel.dispatchEvent(new Event('change')); return; }
+      S[k] = v; settingChanged(true); renderEngineSettings();
+    },
+    store: store, toast: toast, pieceNode: pieceNode, copy: copyText, startReview: startReview, snapshot: snapshot,
+    newGame: function (fen) { saveCurrent(); var ok = newGame(fen); if (ok) { S.flip = !!fen && fen.split(' ')[1] === 'b'; saveSettings(); layoutBoard(); renderBoard(); } return ok; },
+    moveCount: function () { return game.moves.length; },
+    currentFen: function () { return game.pos.fen(); },
+    tab: function (name) { var b = document.querySelector('#tabs [data-tab="' + name + '"]'); if (b) b.click(); },
+    startBot: function (b, color, minutes, inc) {
+      if (!engineReady) { toast(tr('The engine is still loading')); return false; }
+      saveCurrent(); newGame();
+      S.play.on = true; S.play.bot = b.id; S.play.color = color; S.play.clock = minutes || 0; S.play.inc = inc || 0; S.flip = color === 'b'; saveSettings();
+      layoutBoard(); resetClock(); soundStart(); renderEngineSettings(); afterChange();
+      return true;
+    },
+    loadPgn: function (text) {
+      var t = String(text || '').trim();
+      if (!t) { toast(tr('Play some moves or import a PGN first')); return false; }
+      try {
+        var g = importPgnText(t), hd = g.headers || {};
+        useGame(g, hd.White, hd.Black); return true;
+      } catch (e) { toast(trm(e.message), 3600); return false; }
+    },
+    loadEntry: function (e) {
+      try {
+        var g = new C.Game(e.fen);
+        e.moves.forEach(function (u) { var m = g.pos.parseUci(u); if (!m) throw new Error(u); g.play(m); });
+        useGame(g, e.white, e.black); return true;
+      } catch (x) { toast(tr('This saved game cannot be opened')); return false; }
+    }
+  };
+
+  syncBotUi();
 
   /* --------------------------------------------------------------- mulai */
   [layoutBoard, renderBoard, renderMoves, renderStatus, renderLines, renderEngineSettings].forEach(function (fn) {

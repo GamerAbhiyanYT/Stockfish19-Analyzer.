@@ -1,5 +1,6 @@
 // Jembatan Android PALSU + mesin palsu untuk menguji UI di browser (Playwright).
 (function () {
+  if (window.__NOHOME === undefined) window.__NOHOME = true;   // tes lama mengharapkan papan langsung tampil
   var prefs = window.__prefs0 || {}, eng = { pos: null, timer: null, searching: false, mpv: 1, depth: 0 };
   var OPTS = [
     'option name Debug Log File type string default <empty>', 'option name NumaPolicy type string default auto',
