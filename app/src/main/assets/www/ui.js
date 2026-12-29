@@ -143,7 +143,7 @@
   function nav() {
     var n = el('nav', 'u-nav'), drag = { active:false, startX:0, dx:0, moved:false };
     var active = Math.max(0, NAV.indexOf(view));
-    n.style.setProperty('--nav-index', active);
+    n.style.setProperty('--nav-x', (active * 100) + '%');
     [['main', 'home', 'Main'], ['profile', 'user', 'Profile'], ['settings', 'sliders', 'Settings']].forEach(function (it) {
       var b = btn(view === it[0] ? 'on' : '', undefined, function () { show(it[0]); });
       b.id = 'nav-' + it[0]; b.dataset.nav = it[0];
