@@ -397,6 +397,35 @@
  "● Live Analysis: On · Turn off": "● Live Analysis: Aktif · Matikan",
  "♟ Analyze the whole game": "♟ Analisis seluruh permainan"
 };
+
+  Object.assign(ID, {
+    "Profile": "Profil",
+    "Settings": "Pengaturan",
+    "Games": "Permainan",
+    "Accuracy": "Akurasi",
+    "Average from {n} reviewed games": "Rata-rata dari {n} permainan yang ditinjau",
+    "Complete a Game Review to build your accuracy profile.": "Selesaikan Game Review untuk membangun profil akurasi Anda.",
+    "Review at least two games to see your accuracy trend.": "Tinjau setidaknya dua permainan untuk melihat tren akurasi.",
+    "Older": "Lama",
+    "Recent": "Terbaru",
+    "Win rate": "Persentase menang",
+    "Day streak": "Hari beruntun",
+    "Puzzle rating": "Rating teka-teki",
+    "Your next improvement": "Saran peningkatan berikutnya",
+    "Great consistency. Focus on reducing inaccuracies in equal positions.": "Konsistensi bagus. Fokus mengurangi ketidakakuratan pada posisi seimbang.",
+    "Review your biggest mistakes first, then replay those positions without hints.": "Tinjau kesalahan terbesar terlebih dahulu, lalu mainkan ulang posisi tersebut tanpa petunjuk.",
+    "Analyze a completed game to unlock your personal accuracy insights.": "Analisis permainan yang selesai untuk membuka wawasan akurasi pribadi.",
+    "Personalize the Home Screen. Engine controls stay inside Game Review.": "Personalisasikan Home Screen. Pengaturan engine tetap berada di Game Review.",
+    "Choose the app display language.": "Pilih bahasa tampilan aplikasi.",
+    "Liquid animated background": "Latar belakang liquid animasi",
+    "Animate the soft green glass glow on Home and Profile.": "Animasikan cahaya liquid glass hijau di Main dan Profil.",
+    "Show short opponent reactions while playing against a bot.": "Tampilkan reaksi singkat lawan saat bermain melawan bot.",
+    "Check for updates automatically": "Periksa pembaruan otomatis",
+    "Check GitHub for a newer release when Home opens.": "Periksa rilis baru GitHub saat Home dibuka.",
+    "Look for the latest APK release.": "Cari rilis APK terbaru.",
+    "Version, credits and project information.": "Versi, kredit, dan informasi proyek."
+  });
+
   var lang = 'en', patterns = null, registry = null;
 
   function fill(s, p) {
