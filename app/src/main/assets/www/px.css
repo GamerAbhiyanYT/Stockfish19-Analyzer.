@@ -1,5 +1,5 @@
 /* Copyright (C) 2026 GamerAbhiyan — GPL-3.0-or-later. Layar Puzzle, Belajar, Scan, dan lembar impor (tema hijau terang). */
-.px{--glow:#146c45;--panel:#123024;--panel2:#1a4533;--line:#3d7a5c;--mint:#7bf0a8;--lime:#c6ff4d;--cyan:#4de8e0;--gold:#ffd84d;--coral:#ff6b6b;--text:#f4fff8;--muted:#bfe0cf;--ink:#052414;--lt:#f1f7dc;--dk:#56a070;--bg:#07170f;
+.px{--glow:#146c45;--panel:#123024;--panel2:#1a4533;--line:#3d7a5c;--mint:#7bf0a8;--lime:#c6ff4d;--cyan:#4de8e0;--gold:#ffd84d;--coral:#ff6b6b;--text:#f4fff8;--muted:#bfe0cf;--ink:#052414;--lt:#ebecd0;--dk:#739552;--bg:#07170f;
   --head:"Space Grotesk",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,Menlo,monospace;color:var(--text);display:flex;flex-direction:column;gap:12px;line-height:1.45}
 .px>*{flex:0 0 auto}
 .px:not(#_) *{box-sizing:border-box}
@@ -43,7 +43,7 @@
 .px:not(#_) .xsq{position:relative;border:0;border-radius:0;padding:0;min-height:0;min-width:0;display:block;background:var(--lt)}
 .px:not(#_) .xsq:active{transform:none}
 .px:not(#_) .xsq.d{background:var(--dk)}
-.px:not(#_) .xsq i.xpc{position:absolute;inset:4%;background-size:600% 200%;background-repeat:no-repeat;pointer-events:none}
+.px:not(#_) .xsq i.xpc{position:absolute;inset:6%;background-size:600% 200%;background-repeat:no-repeat;pointer-events:none}
 .px:not(#_) .xsq b{position:absolute;left:2px;top:0;font-size:11px;line-height:1.2;font-weight:800;color:var(--ink)}
 .px:not(#_) .xsq b.file{left:auto;top:auto;right:2px;bottom:0;z-index:1}
 .px:not(#_) .xsq.sel{background:#ffe978}
@@ -172,3 +172,7 @@
 .px.scrim:not(#_){position:fixed;z-index:50}
 .px:not(#_) .sheet>*{min-height:0}
 .px.px-modal:not(#_){justify-content:flex-end}
+
+/* Match the main analysis board palette and piece scale exactly. */
+.px:not(#_) .xsq.last{background-color:rgba(255,221,51,.38);box-shadow:inset 0 0 0 2px rgba(255,221,51,.35)}
+.px:not(#_) .xsq.sel{background-color:rgba(255,235,59,.55)}
