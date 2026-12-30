@@ -172,3 +172,35 @@
 .px.scrim:not(#_){position:fixed;z-index:50}
 .px:not(#_) .sheet>*{min-height:0}
 .px.px-modal:not(#_){justify-content:flex-end}
+
+
+/* Stage 1 — Puzzle clarity, coach mascot and touch interaction */
+.px:not(#_) .board-arrow-layer{position:absolute;inset:0;z-index:5;pointer-events:none;overflow:visible}
+.px:not(#_) .board-arrow-layer svg{width:100%;height:100%;display:block;overflow:visible}
+.px:not(#_) .xsq.hint-from{background-color:rgba(255,216,77,.42);box-shadow:inset 0 0 0 3px rgba(255,216,77,.9)}
+.px:not(#_) .xsq.hint-to{background-color:rgba(198,255,77,.48);box-shadow:inset 0 0 0 3px #c6ff4d}
+.px:not(#_) .xsq.coach-from{background-color:rgba(255,216,77,.48);box-shadow:inset 0 0 0 4px #ffd84d;animation:coach-square-pulse 1.25s ease-in-out infinite}
+.px:not(#_) .xsq.coach-to{background-color:rgba(123,240,168,.48);box-shadow:inset 0 0 0 4px #7bf0a8;animation:coach-square-pulse 1.25s ease-in-out infinite}
+.px:not(#_) .xsq.good{background-color:rgba(123,240,168,.42);box-shadow:inset 0 0 0 3px rgba(34,190,112,.85)}
+.px:not(#_) .xsq.bad{background-color:rgba(255,107,107,.38);box-shadow:inset 0 0 0 3px rgba(255,80,95,.82)}
+@keyframes coach-square-pulse{50%{filter:brightness(1.22)}}
+.px:not(#_) .xsq{touch-action:none;user-select:none;-webkit-user-select:none}
+.px:not(#_) .puzzle-coach{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid rgba(123,240,168,.48);border-radius:20px;background:linear-gradient(125deg,rgba(16,65,47,.96),rgba(10,37,30,.96));box-shadow:0 8px 24px rgba(0,0,0,.18),inset 0 1px rgba(255,255,255,.08);overflow:hidden}
+.px:not(#_) .puzzle-coach.solution{border-color:rgba(198,255,77,.65);background:linear-gradient(125deg,rgba(48,69,35,.96),rgba(12,43,32,.98))}
+.px:not(#_) .coach-bot{width:94px;height:116px;flex:0 0 94px;display:grid;place-items:center;filter:drop-shadow(0 5px 10px rgba(0,0,0,.28))}
+.px:not(#_) .coach-bot svg{width:100%;height:100%;overflow:visible}
+.px:not(#_) .coach-bot .bot-body{transform-origin:90px 110px;animation:coach-idle 3.2s ease-in-out infinite}
+.px:not(#_) .coach-bot .bot-eyes{transform-origin:90px 52px;animation:coach-blink 4.6s infinite}
+.px:not(#_) .coach-bot .bot-mouth{transform-box:fill-box;transform-origin:center;animation:coach-talk 1.15s ease-in-out infinite}
+.px:not(#_) .puzzle-coach.solution .bot-body{animation:coach-explain 1.8s ease-in-out infinite}
+.px:not(#_) .puzzle-coach-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.px:not(#_) .puzzle-coach-copy b{font:700 15px var(--head);color:var(--lime)}
+.px:not(#_) .puzzle-coach-copy p{font-size:13px;line-height:1.5;color:var(--text)}
+.px:not(#_) .hint-explanation{border-color:rgba(77,232,224,.42);background:linear-gradient(120deg,rgba(18,58,45,.96),rgba(13,43,37,.96));font-size:13px;line-height:1.5}
+.px:not(#_) .next-confirm{background:linear-gradient(120deg,#ff9b82,#ff6b6b)!important;color:#310d0b!important;border-color:#ffc0b0!important;box-shadow:0 6px 18px rgba(255,107,107,.22)!important}
+@keyframes coach-idle{0%,100%{transform:translateY(0) rotate(-.5deg)}50%{transform:translateY(-4px) rotate(.7deg)}}
+@keyframes coach-explain{0%,100%{transform:translateY(0) rotate(-1deg)}50%{transform:translateY(-5px) rotate(1.4deg)}}
+@keyframes coach-blink{0%,43%,47%,100%{transform:scaleY(1)}45%{transform:scaleY(.08)}}
+@keyframes coach-talk{0%,100%{transform:scaleY(.72)}45%{transform:scaleY(1.28)}70%{transform:scaleY(.88)}}
+@media(max-width:380px){.px:not(#_) .coach-bot{width:76px;height:100px;flex-basis:76px}.px:not(#_) .puzzle-coach{gap:8px;padding:9px}.px:not(#_) .puzzle-coach-copy p{font-size:12px}}
+@media(prefers-reduced-motion:reduce){.px:not(#_) .coach-bot .bot-body,.px:not(#_) .coach-bot .bot-eyes,.px:not(#_) .coach-bot .bot-mouth,.px:not(#_) .xsq.coach-from,.px:not(#_) .xsq.coach-to{animation:none!important}}
