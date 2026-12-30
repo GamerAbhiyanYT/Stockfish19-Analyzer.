@@ -31,11 +31,20 @@ function board(o) {
     var r = o.flip ? (i / 8 | 0) : 7 - (i / 8 | 0), f = o.flip ? 7 - i % 8 : i % 8, s = r * 8 + f;
     var cell = el('button', { type: 'button', class: 'xsq ' + ((r + f) % 2 ? '' : 'd ') + ((o.cls && o.cls[s]) || ''), 'data-sq': sqName(s), 'aria-label': sqName(s), tabindex: o.onTap ? 0 : -1 });
     if (o.onTap) cell.onclick = (function (s) { return function () { o.onTap(s); }; })(s);
-    if (o.onDrag) { cell.addEventListener('pointerdown', (function (s) { return function (e) { if (e.pointerType === 'mouse' && e.button !== 0) return; o.onDrag('start', s, e); }; })(s)); cell.addEventListener('pointerup', (function (s) { return function (e) { o.onDrag('end', s, e); }; })(s)); }
+    if (o.onDrag) cell.addEventListener('pointerdown', (function (s) { return function (e) { if (e.pointerType === 'mouse' && e.button !== 0) return; o.onDrag('start', s, e); }; })(s));
     if (o.coords !== false && i % 8 === 0) cell.appendChild(el('b', null, String(r + 1)));
     if (o.coords !== false && i >= 56) cell.appendChild(el('b', { class: 'file' }, 'abcdefgh'[f]));
     if (o.cells[s]) cell.appendChild(sprite(o.cells[s]));
     bd.appendChild(cell);
+  }
+  if (o.onDrag) {
+    bd.addEventListener('pointerup', function (e) {
+      var target = document.elementFromPoint(e.clientX, e.clientY), cell = target && target.closest ? target.closest('.xsq') : null;
+      if (!cell) { o.onDrag('cancel', -1, e); return; }
+      var name = cell.getAttribute('data-sq'), sq = 'abcdefgh'.indexOf(name.charAt(0)) + (parseInt(name.slice(1), 10) - 1) * 8;
+      o.onDrag('end', sq, e);
+    });
+    bd.addEventListener('pointercancel', function (e) { o.onDrag('cancel', -1, e); });
   }
   var wrap = el('div', { class: 'boardwrap' }, bd);
   if (o.arrow) {
@@ -65,6 +74,7 @@ function playable(st, onMove, redraw) {
     onTap: onMove ? function (s) { if (suppressTap) { suppressTap = false; return; } choose(s); } : null,
     onDrag: onMove ? function (phase, s) {
       if (phase === 'start') { var p = st.pos.board[s]; dragFrom = p && C.colorOf(p) === st.pos.turn ? s : -1; return; }
+      if (phase === 'cancel') { dragFrom = -1; return; }
       if (dragFrom < 0) return;
       var from = dragFrom; dragFrom = -1;
       if (from !== s) {
@@ -174,7 +184,7 @@ function pieceName(code) {
 function coachExplanation(pos, m) {
   var p = codeOf(pos.board[m.from]), q = pos.clone(), san = pos.san(m, pos.legalMoves()); q.make(m);
   if (m.promo) return T('This pawn promotes to a queen. Promotion creates a decisive material advantage.', 'Pion ini promosi menjadi menteri. Promosi memberi keunggulan materi yang menentukan.');
-  if (pos.board[m.to] || (p && p[1] === 'P' && (m.from & 7) !== (m.to & 7))) return T('The correct move is ' + san + '. Your ' + pieceName(p) + ' captures on ' + sqName(m.to) + ', winning material. Check what defended that square before moving.', 'Langkah yang benar adalah ' + san + '. ' + pieceName(p) + ' milikmu menangkap di ' + sqName(m.to) + ' dan memenangkan materi. Perhatikan siapa yang menjaga petak itu sebelum bergerak.');
+  if (pos.board[m.to] || (p && p[1] === 'P' && (m.from & 7) !== (m.to & 7))) return T('The correct move is ' + san + '. Your ' + pieceName(p) + ' captures on ' + sqName(m.to) + '. Calculate the opponent’s best recapture before moving.', 'Langkah yang benar adalah ' + san + '. ' + pieceName(p) + ' milikmu menangkap di ' + sqName(m.to) + ' dan memenangkan materi. Perhatikan siapa yang menjaga petak itu sebelum bergerak.');
   if (q.inCheck()) return T('The correct move is ' + san + '. It gives check, forcing the opponent to respond and limiting their choices.', 'Langkah yang benar adalah ' + san + '. Langkah ini memberi skak sehingga lawan harus merespons dan pilihannya menjadi terbatas.');
   if (!q.legalMoves().length) return T('The correct move is ' + san + '. It delivers checkmate and ends the game.', 'Langkah yang benar adalah ' + san + '. Ini menghasilkan skakmat dan mengakhiri permainan.');
   return T('The correct move is ' + san + ': move your ' + pieceName(p) + ' from ' + sqName(m.from) + ' to ' + sqName(m.to) + '. This improves its activity and creates the key threat in this position.', 'Langkah yang benar adalah ' + san + ': pindahkan ' + pieceName(p) + ' dari ' + sqName(m.from) + ' ke ' + sqName(m.to) + '. Langkah ini meningkatkan aktivitas bidak dan menciptakan ancaman utama pada posisi ini.');
@@ -184,7 +194,7 @@ function hintText(level) {
   var san = pz.pos.san(m, pz.pos.legalMoves());
   if (level === 1) return T('Look closely at your ' + pieceName(code) + ' on ' + sqName(m.from) + '. It has an important role in this position.', 'Perhatikan ' + pieceName(code) + ' milikmu di ' + sqName(m.from) + '. Bidak ini memiliki peran penting pada posisi sekarang.');
   if (level === 2) return T('The move to look for is ' + sqName(m.from) + ' → ' + sqName(m.to) + '. Follow the arrow on the board.', 'Cari langkah dari ' + sqName(m.from) + ' → ' + sqName(m.to) + '. Ikuti panah pada papan.');
-  if (pz.pos.board[m.to] || (code && code[1] === 'P' && (m.from & 7) !== (m.to & 7))) return T('Tactical idea: ' + san + ' wins a piece. Check whether the capturing piece can be taken back.', 'Ide taktis: ' + san + ' memenangkan bidak. Periksa apakah bidak yang menangkap dapat dimakan kembali.');
+  if (pz.pos.board[m.to] || (code && code[1] === 'P' && (m.from & 7) !== (m.to & 7))) return T('Tactical idea: ' + san + ' captures on ' + sqName(m.to) + '. Calculate the opponent’s best recapture.', 'Ide taktis: ' + san + ' menangkap di ' + sqName(m.to) + '. Hitung kemungkinan terbaik lawan untuk mengambil kembali bidakmu.');
   if (probe.inCheck()) return T('Tactical idea: ' + san + ' gives check. Calculate the opponent’s forced replies before choosing.', 'Ide taktis: ' + san + ' memberi skak. Hitung balasan paksa lawan sebelum memilih.');
   return T('Tactical idea: ' + san + ' improves your piece and creates a concrete threat. Look at the squares it attacks after moving.', 'Ide taktis: ' + san + ' meningkatkan posisi bidakmu dan menciptakan ancaman nyata. Perhatikan petak yang diserangnya setelah bergerak.');
 }
