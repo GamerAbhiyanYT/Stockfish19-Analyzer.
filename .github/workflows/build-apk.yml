@@ -41,6 +41,7 @@ jobs:
           node --check app/src/main/assets/www/i18n.js
           node --check app/src/main/assets/www/ui.js
           node --check app/src/main/assets/www/scan.js
+          node --check app/src/main/assets/www/fenscan.js
           node --check app/src/main/assets/www/study.js
           node --check app/src/main/assets/www/lessons.js
           node --check app/src/main/assets/www/puzzles.js
