@@ -31,12 +31,19 @@ function board(o) {
     var r = o.flip ? (i / 8 | 0) : 7 - (i / 8 | 0), f = o.flip ? 7 - i % 8 : i % 8, s = r * 8 + f;
     var cell = el('button', { type: 'button', class: 'xsq ' + ((r + f) % 2 ? '' : 'd ') + ((o.cls && o.cls[s]) || ''), 'data-sq': sqName(s), 'aria-label': sqName(s), tabindex: o.onTap ? 0 : -1 });
     if (o.onTap) cell.onclick = (function (s) { return function () { o.onTap(s); }; })(s);
+    if (o.onDrag) { cell.addEventListener('pointerdown', (function (s) { return function (e) { if (e.pointerType === 'mouse' && e.button !== 0) return; o.onDrag('start', s, e); }; })(s)); cell.addEventListener('pointerup', (function (s) { return function (e) { o.onDrag('end', s, e); }; })(s)); }
     if (o.coords !== false && i % 8 === 0) cell.appendChild(el('b', null, String(r + 1)));
     if (o.coords !== false && i >= 56) cell.appendChild(el('b', { class: 'file' }, 'abcdefgh'[f]));
     if (o.cells[s]) cell.appendChild(sprite(o.cells[s]));
     bd.appendChild(cell);
   }
-  return el('div', { class: 'boardwrap' }, bd);
+  var wrap = el('div', { class: 'boardwrap' }, bd);
+  if (o.arrow) {
+    function xy(s) { var file = s & 7, rank = s >> 3; return [(o.flip ? 7 - file : file) * 100 + 50, (o.flip ? rank : 7 - rank) * 100 + 50]; }
+    var a = xy(o.arrow.from), b = xy(o.arrow.to);
+    wrap.appendChild(el('div', { class: 'board-arrow-layer', html: '<svg viewBox="0 0 800 800" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="puzzleArrowHead" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#c6ff4d"/></marker></defs><path d="M' + a[0] + ' ' + a[1] + ' L' + b[0] + ' ' + b[1] + '" fill="none" stroke="#c6ff4d" stroke-width="13" stroke-linecap="round" marker-end="url(#puzzleArrowHead)" opacity=".96"/></svg>' }));
+  }
+  return wrap;
 }
 function cellsOf(pos) { var a = []; for (var s = 0; s < 64; s++) a.push(codeOf(pos.board[s])); return a; }
 function sanMove(pos, san) {
@@ -46,14 +53,27 @@ function sanMove(pos, san) {
 }
 // Papan yang bisa dimainkan: st = {pos, sel, cls, flip}
 function playable(st, onMove, redraw) {
-  var legal = st.pos.legalMoves(), cls = Object.assign({}, st.cls);
+  var legal = st.pos.legalMoves(), cls = Object.assign({}, st.cls), dragFrom = -1, suppressTap = false;
   function add(s, c) { cls[s] = (cls[s] || '') + ' ' + c; }
   if (st.sel >= 0) { add(st.sel, 'sel'); legal.forEach(function (m) { if (m.from === st.sel) add(m.to, st.pos.board[m.to] || ((m.from & 7) !== (m.to & 7) && codeOf(st.pos.board[m.from])[1] === 'P') ? 'dot cap' : 'dot'); }); }
-  return board({ cells: cellsOf(st.pos), flip: st.flip, cls: cls, onTap: onMove ? function (s) {
+  function choose(s) {
     var ms = legal.filter(function (m) { return m.from === st.sel && m.to === s; });
     if (ms.length) { st.sel = -1; onMove(ms.filter(function (m) { return m.promo === C.Q; })[0] || ms[0]); return; }
     var p = st.pos.board[s]; st.sel = p && C.colorOf(p) === st.pos.turn ? s : -1; redraw();
-  } : null });
+  }
+  return board({ cells: cellsOf(st.pos), flip: st.flip, cls: cls, arrow: st.arrow || null,
+    onTap: onMove ? function (s) { if (suppressTap) { suppressTap = false; return; } choose(s); } : null,
+    onDrag: onMove ? function (phase, s) {
+      if (phase === 'start') { var p = st.pos.board[s]; dragFrom = p && C.colorOf(p) === st.pos.turn ? s : -1; return; }
+      if (dragFrom < 0) return;
+      var from = dragFrom; dragFrom = -1;
+      if (from !== s) {
+        var ms = legal.filter(function (m) { return m.from === from && m.to === s; });
+        if (ms.length) { suppressTap = true; st.sel = -1; onMove(ms.filter(function (m) { return m.promo === C.Q; })[0] || ms[0]); setTimeout(function(){ suppressTap = false; }, 80); }
+        else { suppressTap = true; st.sel = from; choose(s); setTimeout(function(){ suppressTap = false; }, 80); }
+      }
+    } : null
+  });
 }
 function burst(node) {
   var cols = ['#c6ff4d', '#4de8e0', '#ffd84d', '#7bf0a8'], b = el('div', { class: 'burst' });
@@ -105,7 +125,7 @@ function slide(root, from, to) {
   }
   function setPuzzle(z) {
     var pos = C.Position.fromFen(z.fen);
-    pz = { p: z, pos: pos, flip: pos.turn === 1, sel: -1, step: 0, hints: 0, left: 3, cls: {}, state: 'play' };
+    pz = { p: z, pos: pos, flip: pos.turn === 1, sel: -1, step: 0, hints: 0, left: 3, cls: {}, state: 'play', nextConfirm: false };
   }
   function newPuzzle(delay) {
     clearTimeout(newT); pz = { state: 'loading' }; redraw();
@@ -126,28 +146,54 @@ function moveNow(z, m, mine, cls) {   // jalankan langkah dengan suara dan data 
 }
 function answer(m) {
   var z = pz, pos = z.pos, u = pos.moveUci(m), probe = pos.clone(); probe.make(m);
-  var mates = probe.inCheck() && !probe.legalMoves().length;
-  if (u !== z.p.moves[z.step] && !mates) {
+  // Hanya langkah UCI yang benar-benar ada dalam solusi yang diterima.
+  if (u !== z.p.moves[z.step]) {
     z.left--; z.state = 'wrong'; z.show = probe; z.anim = m; z.cls = {}; z.cls[m.from] = z.cls[m.to] = 'bad'; z.shake = true; sound('illegal');
     if (!z.left) record(false);
     redraw();
     setTimeout(function () {
       if (pz !== z) return;
-      if (z.left) { z.show = null; z.state = 'play'; z.cls = {}; redraw(); return; }
-      z.state = 'failed'; redraw(); setTimeout(function () { if (pz === z) newPuzzle(); }, 1800);
-    }, 1000);
+      z.show = null; z.cls = {};
+      if (z.left) { z.state = 'play'; redraw(); return; }
+      z.state = 'coach';
+      var correct = z.pos.parseUci(z.p.moves[z.step]);
+      z.cls[correct.from] = 'coach-from'; z.cls[correct.to] = 'coach-to';
+      z.coachText = coachExplanation(z.pos, correct);
+      redraw();
+    }, 850);
     return;
   }
   moveNow(z, m, true, 'good'); z.step++;
-  if (mates || z.step >= z.p.moves.length) { z.state = 'right'; record(true); redraw(); setTimeout(function () { if (pz === z) sound('game-end'); }, 280); var w = document.querySelector('.boardwrap'); if (w) burst(w); return; }
+  if (z.step >= z.p.moves.length) { z.state = 'right'; record(true); redraw(); setTimeout(function () { if (pz === z) sound('game-end'); }, 280); var w = document.querySelector('.boardwrap'); if (w) burst(w); return; }
   z.state = 'wait'; redraw();
   setTimeout(function () { if (pz !== z) return; moveNow(z, z.pos.parseUci(z.p.moves[z.step]), false, 'last'); z.step++; z.state = 'play'; redraw(); }, 600);
 }
-function hintText() {
-  var m = pz.pos.parseUci(pz.p.moves[pz.step]), probe = pz.pos.clone(), cap = !!pz.pos.board[m.to]; probe.make(m);
-  if (cap && !probe.legalMoves().some(function (r) { return r.to === m.to; })) return T('Look for pieces that have no protection.', 'Periksa bidak yang tidak terlindungi.');
-  if (probe.inCheck()) return T('The king is less safe than it looks.', 'Raja tidak seaman kelihatannya.');
-  return T('One of your pieces can do more than it does now.', 'Salah satu bidakmu bisa berbuat lebih banyak dari sekarang.');
+function pieceName(code) {
+  return ({ P: T('pawn','pion'), N: T('knight','kuda'), B: T('bishop','gajah'), R: T('rook','benteng'), Q: T('queen','menteri'), K: T('king','raja') })[code ? code[1] : ''] || T('piece','bidak');
+}
+function coachExplanation(pos, m) {
+  var p = codeOf(pos.board[m.from]), q = pos.clone(), san = pos.san(m, pos.legalMoves()); q.make(m);
+  if (m.promo) return T('This pawn promotes to a queen. Promotion creates a decisive material advantage.', 'Pion ini promosi menjadi menteri. Promosi memberi keunggulan materi yang menentukan.');
+  if (pos.board[m.to] || (p && p[1] === 'P' && (m.from & 7) !== (m.to & 7))) return T('The correct move is ' + san + '. Your ' + pieceName(p) + ' captures on ' + sqName(m.to) + ', winning material. Check what defended that square before moving.', 'Langkah yang benar adalah ' + san + '. ' + pieceName(p) + ' milikmu menangkap di ' + sqName(m.to) + ' dan memenangkan materi. Perhatikan siapa yang menjaga petak itu sebelum bergerak.');
+  if (q.inCheck()) return T('The correct move is ' + san + '. It gives check, forcing the opponent to respond and limiting their choices.', 'Langkah yang benar adalah ' + san + '. Langkah ini memberi skak sehingga lawan harus merespons dan pilihannya menjadi terbatas.');
+  if (!q.legalMoves().length) return T('The correct move is ' + san + '. It delivers checkmate and ends the game.', 'Langkah yang benar adalah ' + san + '. Ini menghasilkan skakmat dan mengakhiri permainan.');
+  return T('The correct move is ' + san + ': move your ' + pieceName(p) + ' from ' + sqName(m.from) + ' to ' + sqName(m.to) + '. This improves its activity and creates the key threat in this position.', 'Langkah yang benar adalah ' + san + ': pindahkan ' + pieceName(p) + ' dari ' + sqName(m.from) + ' ke ' + sqName(m.to) + '. Langkah ini meningkatkan aktivitas bidak dan menciptakan ancaman utama pada posisi ini.');
+}
+function hintText(level) {
+  var m = pz.pos.parseUci(pz.p.moves[pz.step]), code = codeOf(pz.pos.board[m.from]), probe = pz.pos.clone(); probe.make(m);
+  var san = pz.pos.san(m, pz.pos.legalMoves());
+  if (level === 1) return T('Look closely at your ' + pieceName(code) + ' on ' + sqName(m.from) + '. It has an important role in this position.', 'Perhatikan ' + pieceName(code) + ' milikmu di ' + sqName(m.from) + '. Bidak ini memiliki peran penting pada posisi sekarang.');
+  if (level === 2) return T('The move to look for is ' + sqName(m.from) + ' → ' + sqName(m.to) + '. Follow the arrow on the board.', 'Cari langkah dari ' + sqName(m.from) + ' → ' + sqName(m.to) + '. Ikuti panah pada papan.');
+  if (pz.pos.board[m.to] || (code && code[1] === 'P' && (m.from & 7) !== (m.to & 7))) return T('Tactical idea: ' + san + ' wins a piece. Check whether the capturing piece can be taken back.', 'Ide taktis: ' + san + ' memenangkan bidak. Periksa apakah bidak yang menangkap dapat dimakan kembali.');
+  if (probe.inCheck()) return T('Tactical idea: ' + san + ' gives check. Calculate the opponent’s forced replies before choosing.', 'Ide taktis: ' + san + ' memberi skak. Hitung balasan paksa lawan sebelum memilih.');
+  return T('Tactical idea: ' + san + ' improves your piece and creates a concrete threat. Look at the squares it attacks after moving.', 'Ide taktis: ' + san + ' meningkatkan posisi bidakmu dan menciptakan ancaman nyata. Perhatikan petak yang diserangnya setelah bergerak.');
+}
+function coachCard(message, mood) {
+  var card = el('section', { class: 'puzzle-coach ' + (mood || 'guide'), 'aria-label': 'Puzzle coach' });
+  var art = el('div', { class: 'coach-bot', html: '<svg viewBox="0 0 180 220" role="img" aria-label="Friendly humanoid chess coach robot"><defs><linearGradient id="botMetal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#eafff5"/><stop offset=".45" stop-color="#8bcbb0"/><stop offset="1" stop-color="#367d63"/></linearGradient><linearGradient id="botGlass" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#123e32"/><stop offset="1" stop-color="#061b17"/></linearGradient></defs><ellipse cx="90" cy="211" rx="48" ry="7" fill="#000" opacity=".22"/><g class="bot-body"><path d="M70 91h40l8 13-4 53H66l-4-53z" fill="url(#botMetal)" stroke="#d5fff0" stroke-width="2"/><path d="M72 105h36l4 39H68z" fill="#164b3b" stroke="#4de8e0" stroke-width="2"/><rect x="78" y="116" width="24" height="18" rx="5" fill="#07170f"/><path d="M83 125h14" stroke="#7bf0a8" stroke-width="3" stroke-linecap="round"/><circle cx="90" cy="110" r="3" fill="#c6ff4d"/><path d="M67 106Q52 108 48 124l-8 29q-2 9 7 11 7 1 10-7l13-29M113 106q15 2 19 18l8 29q2 9-7 11-7 1-10-7l-13-29" fill="#8bcbb0" stroke="#d5fff0" stroke-width="3" stroke-linejoin="round"/><circle cx="45" cy="159" r="8" fill="#4de8e0" stroke="#d5fff0" stroke-width="2"/><circle cx="135" cy="159" r="8" fill="#4de8e0" stroke="#d5fff0" stroke-width="2"/><path d="M74 157l-3 27h14l5-21 5 21h14l-3-27" fill="#8bcbb0" stroke="#d5fff0" stroke-width="3" stroke-linejoin="round"/><path d="M69 181h18v14H64q-4-8 5-14M93 181h18q9 6 5 14H98z" fill="#245b49" stroke="#d5fff0" stroke-width="2"/><path d="M83 91v-8h14v8" stroke="#d5fff0" stroke-width="5"/><rect x="51" y="17" width="78" height="76" rx="24" fill="#8bcbb0" stroke="#eafff5" stroke-width="3"/><path d="M59 35q30-22 62 0v35q-30 25-62 0z" fill="#07170f" stroke="#4de8e0" stroke-width="2"/><g class="bot-eyes"><ellipse cx="75" cy="52" rx="7" ry="9" fill="#c6ff4d"/><ellipse cx="105" cy="52" rx="7" ry="9" fill="#c6ff4d"/><circle cx="77" cy="50" r="2" fill="#fff"/><circle cx="107" cy="50" r="2" fill="#fff"/></g><path class="bot-mouth" d="M77 68q13 10 26 0" fill="none" stroke="#7bf0a8" stroke-width="4" stroke-linecap="round"/><path d="M51 47h-9v19h9M129 47h9v19h-9" fill="#367d63" stroke="#d5fff0" stroke-width="3"/><circle cx="45" cy="57" r="5" fill="#c6ff4d"/><circle cx="135" cy="57" r="5" fill="#c6ff4d"/><path d="M90 11v6M85 11h10" stroke="#4de8e0" stroke-width="3" stroke-linecap="round"/></g></svg>' });
+  card.appendChild(art);
+  card.appendChild(el('div', { class: 'puzzle-coach-copy' }, el('b', null, T('Your chess coach', 'Coach caturmu')), el('p', null, message)));
+  return card;
 }
 function renderPuzzle(main) {
   if (!pz) setPuzzle(pick());
@@ -167,14 +213,15 @@ function renderPuzzle(main) {
     if (pz.shake) { bd.classList.add('shake'); pz.shake = false; }
     main.appendChild(bd);
     if (pz.anim) { var an = pz.anim, moved = codeOf((pz.show || pz.pos).board[an.to]); pz.anim = null; requestAnimationFrame(function () { slide(bd, an.from, an.to); if (moved && moved[1] === 'K' && Math.abs(an.to - an.from) === 2) { var k = an.to > an.from; slide(bd, an.from + (k ? 3 : -4), an.from + (k ? 1 : -1)); } }); }
-    if (pz.hints && pz.state === 'play') main.appendChild(el('p', { class: 'xcard', id: 'hintText' }, '💡 ' + pz.hintMsg));
+    if (pz.hints && pz.state === 'play') main.appendChild(el('p', { class: 'xcard hint-explanation', id: 'hintText' }, '💡 ' + pz.hintMsg));
+    if (pz.state === 'coach') main.appendChild(coachCard(pz.coachText || coachExplanation(pz.pos, pz.pos.parseUci(pz.p.moves[pz.step])), 'solution'));
   }
   var bulbs = el('div', { class: 'hints' }, [1, 2, 3].map(function (i) {
-    var used = pz.hints >= i, b = btn(used ? 'used' : '', el('span', { html: '<svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.700c.700.600 1 1.300 1 2.300h6c0-1 .300-1.700 1-2.300A7 7 0 0 0 12 2zM9 19h6v1.500H9zM10 21.500h4V23h-4z"/></svg>' }), function () { if (pz.state !== 'play' || pz.hints !== i - 1) return; if (!pz.hints) pz.hintMsg = hintText(); pz.hints = i; redraw(); }, 'bulb' + i);
+    var used = pz.hints >= i, b = btn(used ? 'used' : '', el('span', { html: '<svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.700c.700.600 1 1.300 1 2.300h6c0-1 .300-1.700 1-2.300A7 7 0 0 0 12 2zM9 19h6v1.500H9zM10 21.500h4V23h-4z"/></svg>' }), function () { if (pz.state !== 'play' || pz.hints !== i - 1) return; pz.hints = i; pz.hintMsg = hintText(i); redraw(); }, 'bulb' + i);
     b.setAttribute('aria-label', T('Hint ', 'Petunjuk ') + i); b.disabled = pz.state !== 'play' || pz.hints < i - 1; return b;
   }));
-  var next = btn('primary next', [T('Next', 'Lanjut'), el('span', null, '→')], function () { if (pz.state === 'play' || pz.state === 'wait') record(false); newPuzzle(); }, 'next');
-  next.disabled = pz.state === 'loading' || pz.state === 'wrong';
+  var next = btn(pz.nextConfirm ? 'primary next next-confirm' : 'primary next', [pz.nextConfirm ? T('Sure?', 'Yakin?') : T('Next', 'Lanjut'), el('span', null, pz.nextConfirm ? '✓' : '→')], function () { if (!pz.nextConfirm) { pz.nextConfirm = true; redraw(); return; } if (pz.state === 'play' || pz.state === 'wait') record(false); newPuzzle(); }, 'next');
+  next.disabled = pz.state === 'loading' || pz.state === 'wrong' || pz.state === 'wait';
   main.appendChild(el('div', { class: 'under' }, bulbs, next));
   main.appendChild(perfCard());
 }
