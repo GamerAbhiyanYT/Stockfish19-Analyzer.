@@ -145,7 +145,7 @@ function moveNow(z, m, mine, cls) {   // jalankan langkah dengan suara dan data 
   sound(soundFor(z.pos, m, mine)); z.pos.make(m); z.anim = m; z.cls = {}; z.cls[m.from] = z.cls[m.to] = cls;
 }
 function answer(m) {
-  var z = pz, pos = z.pos, u = pos.moveUci(m), probe = pos.clone(); probe.make(m);
+  var z = pz, pos = z.pos, u = pos.moveUci(m), probe = pos.clone(); probe.make(m); z.nextConfirm = false;
   // Hanya langkah UCI yang benar-benar ada dalam solusi yang diterima.
   if (u !== z.p.moves[z.step]) {
     z.left--; z.state = 'wrong'; z.show = probe; z.anim = m; z.cls = {}; z.cls[m.from] = z.cls[m.to] = 'bad'; z.shake = true; sound('illegal');
@@ -202,13 +202,16 @@ function renderPuzzle(main) {
   else {
     var black = C.Position.fromFen(pz.p.fen).turn === 1;
     var lost = pz.state === 'wrong' || pz.state === 'failed';
-    var msg = pz.state === 'right' ? T('Correct!', 'Benar!') : pz.state === 'failed' ? T('No chances left.', 'Kesempatan habis.') : pz.state === 'wrong' ? T('Not this one.', 'Bukan itu.') : (black ? T('Black to move. Find the move.', 'Giliran Hitam. Temukan langkahnya.') : T('White to move. Find the move.', 'Giliran Putih. Temukan langkahnya.'));
+    var msg = pz.state === 'right' ? T('Correct!', 'Benar!') : pz.state === 'coach' ? T('Let’s learn the correct move.', 'Mari pelajari langkah yang benar.') : pz.state === 'failed' ? T('No chances left.', 'Kesempatan habis.') : pz.state === 'wrong' ? T('Not this one.', 'Bukan itu.') : (black ? T('Black to move. Find the move.', 'Giliran Hitam. Temukan langkahnya.') : T('White to move. Find the move.', 'Giliran Putih. Temukan langkahnya.'));
     main.appendChild(el('p', { class: 'task', id: 'task', style: 'color:' + (pz.state === 'right' ? 'var(--mint)' : lost ? 'var(--coral)' : 'var(--text)') }, msg));
     main.appendChild(el('div', { class: 'tries', id: 'tries', 'data-left': pz.left, role: 'status' }, T('Chances', 'Kesempatan'), [1, 2, 3].map(function (i) { return el('i', { class: i > pz.left ? 'off' : '' }); })));
-    var cls = Object.assign({}, pz.cls);
-    if (pz.state === 'play' && pz.hints >= 2) { var m = pz.pos.parseUci(pz.p.moves[pz.step]); cls[m.from] = (cls[m.from] || '') + ' pulse';
-      if (pz.hints >= 3) { var f = m.to & 7, r = m.to >> 3, f0 = Math.min(6, Math.max(0, f - pz.step % 2)), r0 = Math.min(6, Math.max(0, r - (m.from & 1))); [0, 1, 8, 9].forEach(function (d) { var s = r0 * 8 + f0 + d; cls[s] = (cls[s] || '') + ' zone'; }); } }
-    var st = { pos: pz.show || pz.pos, sel: pz.sel, flip: pz.flip, cls: cls };
+    var cls = Object.assign({}, pz.cls), solution = null;
+    if ((pz.state === 'play' && pz.hints >= 1) || pz.state === 'coach') {
+      solution = pz.pos.parseUci(pz.p.moves[pz.step]);
+      cls[solution.from] = (cls[solution.from] || '') + (pz.state === 'coach' ? ' coach-from' : ' hint-from');
+      if (pz.hints >= 2 || pz.state === 'coach') cls[solution.to] = (cls[solution.to] || '') + (pz.state === 'coach' ? ' coach-to' : ' hint-to');
+    }
+    var st = { pos: pz.show || pz.pos, sel: pz.sel, flip: pz.flip, cls: cls, arrow: solution && (pz.hints >= 2 || pz.state === 'coach') ? { from: solution.from, to: solution.to } : null };
     var bd = playable(st, pz.state === 'play' ? function (m) { pz.sel = -1; answer(m); } : null, function () { pz.sel = st.sel; redraw(); });
     if (pz.shake) { bd.classList.add('shake'); pz.shake = false; }
     main.appendChild(bd);
