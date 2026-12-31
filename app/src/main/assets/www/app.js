@@ -630,9 +630,9 @@
   var SVGNS = 'http://www.w3.org/2000/svg';
   var ARROW_COLORS = ['#3fb27f', '#4a90d9', '#e0a030'], ARROW_THREAT = '#e0584f';
 
-  function center(sq) {
+  function center(sq, flip) {
     var f = sq & 7, r = sq >> 3;
-    return { x: (S.flip ? 7 - f : f) + 0.5, y: (S.flip ? r : 7 - r) + 0.5 };
+    return { x: (flip ? 7 - f : f) + 0.5, y: (flip ? r : 7 - r) + 0.5 };
   }
 
   function svgEl(tag, attrs) {
@@ -642,7 +642,7 @@
   }
   // Panah simetris: batang dari pusat petak asal, kepala segitiga sama kaki dengan ujung
   // tepat di pusat petak tujuan. Satu <g> berisi batang + kepala sehingga opasitas tidak menumpuk.
-  function drawArrow(pts, color) {
+  function drawArrow(pts, color, svg) {
     var n = pts.length, t = pts[n - 1], q = pts[n - 2];
     var dx = t.x - q.x, dy = t.y - q.y, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
     var HL = 0.5, HW = 0.25, SW = 0.2;
@@ -653,7 +653,16 @@
     var g = svgEl('g', { opacity: '0.85' });
     g.appendChild(svgEl('path', { d: d, fill: 'none', stroke: color, 'stroke-width': SW, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
     g.appendChild(svgEl('polygon', { fill: color, points: t.x + ',' + t.y + ' ' + (bx - uy * HW) + ',' + (by + ux * HW) + ' ' + (bx + uy * HW) + ',' + (by - ux * HW) }));
-    arrowsEl.appendChild(g);
+    svg.appendChild(g);
+  }
+  // Dipakai papan Game Review dan Puzzle. Papan 8x8 satuan (viewBox 0 0 8 8).
+  function moveArrow(svg, from, to, flip, color) {
+    var a = center(from, flip), b = center(to, flip), dx = b.x - a.x, dy = b.y - a.y;
+    var pts;
+    if (Math.abs(dx) * Math.abs(dy) === 2)   // kuda: bentuk L, sumbu panjang dahulu
+      pts = Math.abs(dy) > Math.abs(dx) ? [a, { x: a.x, y: b.y }, b] : [a, { x: b.x, y: a.y }, b];
+    else pts = [a, b];
+    drawArrow(pts, color || ARROW_COLORS[0], svg);
   }
 
   function renderArrows() {
@@ -679,12 +688,7 @@
     if (S.arrowMode !== 'alternative' && !game.pos.parseUci(u)) return;
     var from = C.sqFrom(u.substr(0, 2)), to = C.sqFrom(u.substr(2, 2));
     if (from < 0 || to < 0) return;
-    var a = center(from), b = center(to), dx = b.x - a.x, dy = b.y - a.y;
-    var pts;
-    if (Math.abs(dx) * Math.abs(dy) === 2)   // kuda: bentuk L, sumbu panjang dahulu
-      pts = Math.abs(dy) > Math.abs(dx) ? [a, { x: a.x, y: b.y }, b] : [a, { x: b.x, y: a.y }, b];
-    else pts = [a, b];
-    drawArrow(pts, color);
+    moveArrow(arrowsEl, from, to, S.flip, color);
   }
 
   /* ------------------------------------------------------------- status */
@@ -2431,6 +2435,7 @@
   };
   function reviewBot() { $('#bBotReview').onclick.call($('#bBotReview')); }
   window.AX = {
+    moveArrow: moveArrow,
     reviewBot: reviewBot, openFloat: function () { $('#bFloat').onclick(); }, offerDraw: function () { offerDraw(); }, sound: function (n) { playSound(n); },
     engineReady: function () { return !!engineReady; },
     botName: function () { var b = curBot(); return b ? b.name : ''; }, botId: function () { return curBot() ? S.play.bot : ''; },

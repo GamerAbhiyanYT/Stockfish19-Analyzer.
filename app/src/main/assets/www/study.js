@@ -38,6 +38,7 @@ function board(o) {
     bd.appendChild(cell);
   }
   if (o.onDrag) {
+    bd.classList.add('can-drag');
     bd.addEventListener('pointerup', function (e) {
       var target = document.elementFromPoint(e.clientX, e.clientY), cell = target && target.closest ? target.closest('.xsq') : null;
       if (!cell) { o.onDrag('cancel', -1, e); return; }
@@ -46,13 +47,13 @@ function board(o) {
     });
     bd.addEventListener('pointercancel', function (e) { o.onDrag('cancel', -1, e); });
   }
-  var wrap = el('div', { class: 'boardwrap' }, bd);
   if (o.arrow) {
-    function xy(s) { var file = s & 7, rank = s >> 3; return [(o.flip ? 7 - file : file) * 100 + 50, (o.flip ? rank : 7 - rank) * 100 + 50]; }
-    var a = xy(o.arrow.from), b = xy(o.arrow.to);
-    wrap.appendChild(el('div', { class: 'board-arrow-layer', html: '<svg viewBox="0 0 800 800" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="puzzleArrowHead" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#c6ff4d"/></marker></defs><path d="M' + a[0] + ' ' + a[1] + ' L' + b[0] + ' ' + b[1] + '" fill="none" stroke="#c6ff4d" stroke-width="13" stroke-linecap="round" marker-end="url(#puzzleArrowHead)" opacity=".96"/></svg>' }));
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'board-arrow'); svg.setAttribute('viewBox', '0 0 8 8'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('aria-hidden', 'true');
+    window.AX.moveArrow(svg, o.arrow.from, o.arrow.to, o.flip);
+    bd.appendChild(svg);
   }
-  return wrap;
+  return el('div', { class: 'boardwrap' }, bd);
 }
 function cellsOf(pos) { var a = []; for (var s = 0; s < 64; s++) a.push(codeOf(pos.board[s])); return a; }
 function sanMove(pos, san) {
@@ -181,26 +182,50 @@ function answer(m) {
 function pieceName(code) {
   return ({ P: T('pawn','pion'), N: T('knight','kuda'), B: T('bishop','gajah'), R: T('rook','benteng'), Q: T('queen','menteri'), K: T('king','raja') })[code ? code[1] : ''] || T('piece','bidak');
 }
+// Fakta tentang langkah m yang bisa dibuktikan dari posisi. Tidak menebak motif.
+function moveFacts(pos, m) {
+  var code = codeOf(pos.board[m.from]), q = pos.clone(); q.make(m);
+  var out = [], check = q.inCheck(), replies = q.legalMoves();
+  if (check && !replies.length) out.push(T('It is checkmate.', 'Ini skakmat.'));
+  if (pos.inCheck()) out.push(T('It gets your king out of check.', 'Langkah ini mengeluarkan rajamu dari skak.'));
+  if (pos.legalMoves().length === 1) out.push(T('It is the only legal move.', 'Ini satu-satunya langkah yang sah.'));
+  if (m.promo) { var made = pieceName(codeOf(q.board[m.to])); out.push(T('The pawn promotes to a ' + made + '.', 'Pion promosi menjadi ' + made + '.')); }
+  var ep = !pos.board[m.to] && code[1] === 'P' && (m.from & 7) !== (m.to & 7);
+  if (pos.board[m.to] || ep) {
+    var taken = ep ? pieceName('bP') : pieceName(codeOf(pos.board[m.to]));
+    out.push(T('It captures the ' + taken + ' on ' + sqName(m.to) + '.', 'Langkah ini menangkap ' + taken + ' di ' + sqName(m.to) + '.'));
+    if (replies.length) out.push(replies.some(function (r) { return r.to === m.to; })
+      ? T('The opponent can capture back on that square.', 'Lawan bisa mengambil kembali di petak itu.')
+      : T('The opponent cannot capture back right away.', 'Lawan tidak bisa langsung mengambil kembali.'));
+  }
+  if (code[1] === 'K' && Math.abs((m.from & 7) - (m.to & 7)) === 2) out.push(T('This is castling.', 'Ini rokade.'));
+  if (check && replies.length) {
+    out.push(T('It gives check.', 'Langkah ini memberi skak.'));
+    if (replies.length === 1) out.push(T('The opponent has only one legal reply.', 'Lawan hanya punya satu balasan sah.'));
+  }
+  if (replies.length) {   // bidak bernilai (kuda ke atas) yang kini diserang bidak yang baru bergerak
+    var view = q.clone(); view.turn = 1 - view.turn; view.ep = -1;
+    var hit = view.legalMoves().filter(function (r) { return r.from === m.to && q.board[r.to] && 'NBRQ'.indexOf(codeOf(q.board[r.to])[1]) >= 0; })
+      .map(function (r) { return r.to; }).filter(function (s, i, a) { return a.indexOf(s) === i; })
+      .map(function (s) { return pieceName(codeOf(q.board[s])) + ' ' + sqName(s); });
+    if (hit.length) out.push(T('From ' + sqName(m.to) + ' it now attacks: ' + hit.join(', ') + '.', 'Dari ' + sqName(m.to) + ' bidak ini sekarang menyerang: ' + hit.join(', ') + '.'));
+  }
+  return out.join(' ');
+}
 function coachExplanation(pos, m) {
-  var p = codeOf(pos.board[m.from]), q = pos.clone(), san = pos.san(m, pos.legalMoves()); q.make(m);
-  if (m.promo) return T('This pawn promotes to a queen. Promotion creates a decisive material advantage.', 'Pion ini promosi menjadi menteri. Promosi memberi keunggulan materi yang menentukan.');
-  if (pos.board[m.to] || (p && p[1] === 'P' && (m.from & 7) !== (m.to & 7))) return T('The correct move is ' + san + '. Your ' + pieceName(p) + ' captures on ' + sqName(m.to) + '. Calculate the opponent’s best recapture before moving.', 'Langkah yang benar adalah ' + san + '. ' + pieceName(p) + ' milikmu menangkap di ' + sqName(m.to) + ' dan memenangkan materi. Perhatikan siapa yang menjaga petak itu sebelum bergerak.');
-  if (q.inCheck()) return T('The correct move is ' + san + '. It gives check, forcing the opponent to respond and limiting their choices.', 'Langkah yang benar adalah ' + san + '. Langkah ini memberi skak sehingga lawan harus merespons dan pilihannya menjadi terbatas.');
-  if (!q.legalMoves().length) return T('The correct move is ' + san + '. It delivers checkmate and ends the game.', 'Langkah yang benar adalah ' + san + '. Ini menghasilkan skakmat dan mengakhiri permainan.');
-  return T('The correct move is ' + san + ': move your ' + pieceName(p) + ' from ' + sqName(m.from) + ' to ' + sqName(m.to) + '. This improves its activity and creates the key threat in this position.', 'Langkah yang benar adalah ' + san + ': pindahkan ' + pieceName(p) + ' dari ' + sqName(m.from) + ' ke ' + sqName(m.to) + '. Langkah ini meningkatkan aktivitas bidak dan menciptakan ancaman utama pada posisi ini.');
+  var san = pos.san(m, pos.legalMoves()), p = pieceName(codeOf(pos.board[m.from]));
+  var head = T('The correct move is ' + san + ': ' + p + ' from ' + sqName(m.from) + ' to ' + sqName(m.to) + '.', 'Langkah yang benar adalah ' + san + ': ' + p + ' dari ' + sqName(m.from) + ' ke ' + sqName(m.to) + '.');
+  return head + ' ' + moveFacts(pos, m);
 }
 function hintText(level) {
-  var m = pz.pos.parseUci(pz.p.moves[pz.step]), code = codeOf(pz.pos.board[m.from]), probe = pz.pos.clone(); probe.make(m);
-  var san = pz.pos.san(m, pz.pos.legalMoves());
-  if (level === 1) return T('Look closely at your ' + pieceName(code) + ' on ' + sqName(m.from) + '. It has an important role in this position.', 'Perhatikan ' + pieceName(code) + ' milikmu di ' + sqName(m.from) + '. Bidak ini memiliki peran penting pada posisi sekarang.');
-  if (level === 2) return T('The move to look for is ' + sqName(m.from) + ' → ' + sqName(m.to) + '. Follow the arrow on the board.', 'Cari langkah dari ' + sqName(m.from) + ' → ' + sqName(m.to) + '. Ikuti panah pada papan.');
-  if (pz.pos.board[m.to] || (code && code[1] === 'P' && (m.from & 7) !== (m.to & 7))) return T('Tactical idea: ' + san + ' captures on ' + sqName(m.to) + '. Calculate the opponent’s best recapture.', 'Ide taktis: ' + san + ' menangkap di ' + sqName(m.to) + '. Hitung kemungkinan terbaik lawan untuk mengambil kembali bidakmu.');
-  if (probe.inCheck()) return T('Tactical idea: ' + san + ' gives check. Calculate the opponent’s forced replies before choosing.', 'Ide taktis: ' + san + ' memberi skak. Hitung balasan paksa lawan sebelum memilih.');
-  return T('Tactical idea: ' + san + ' improves your piece and creates a concrete threat. Look at the squares it attacks after moving.', 'Ide taktis: ' + san + ' meningkatkan posisi bidakmu dan menciptakan ancaman nyata. Perhatikan petak yang diserangnya setelah bergerak.');
+  var m = pz.pos.parseUci(pz.p.moves[pz.step]), name = pieceName(codeOf(pz.pos.board[m.from]));
+  if (level === 1) return T('Look at your ' + name + ' on ' + sqName(m.from) + '.', 'Perhatikan ' + name + ' milikmu di ' + sqName(m.from) + '.');
+  if (level === 2) return T('The move is ' + sqName(m.from) + ' → ' + sqName(m.to) + '. Follow the arrow on the board.', 'Langkahnya ' + sqName(m.from) + ' → ' + sqName(m.to) + '. Ikuti panah pada papan.');
+  return coachExplanation(pz.pos, m);
 }
 function coachCard(message, mood) {
   var card = el('section', { class: 'puzzle-coach ' + (mood || 'guide'), 'aria-label': 'Puzzle coach' });
-  var art = el('div', { class: 'coach-bot', html: '<svg viewBox="0 0 180 220" role="img" aria-label="Friendly humanoid chess coach robot"><defs><linearGradient id="botMetal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#eafff5"/><stop offset=".45" stop-color="#8bcbb0"/><stop offset="1" stop-color="#367d63"/></linearGradient><linearGradient id="botGlass" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#123e32"/><stop offset="1" stop-color="#061b17"/></linearGradient></defs><ellipse cx="90" cy="211" rx="48" ry="7" fill="#000" opacity=".22"/><g class="bot-body"><path d="M70 91h40l8 13-4 53H66l-4-53z" fill="url(#botMetal)" stroke="#d5fff0" stroke-width="2"/><path d="M72 105h36l4 39H68z" fill="#164b3b" stroke="#4de8e0" stroke-width="2"/><rect x="78" y="116" width="24" height="18" rx="5" fill="#07170f"/><path d="M83 125h14" stroke="#7bf0a8" stroke-width="3" stroke-linecap="round"/><circle cx="90" cy="110" r="3" fill="#c6ff4d"/><path d="M67 106Q52 108 48 124l-8 29q-2 9 7 11 7 1 10-7l13-29M113 106q15 2 19 18l8 29q2 9-7 11-7 1-10-7l-13-29" fill="#8bcbb0" stroke="#d5fff0" stroke-width="3" stroke-linejoin="round"/><circle cx="45" cy="159" r="8" fill="#4de8e0" stroke="#d5fff0" stroke-width="2"/><circle cx="135" cy="159" r="8" fill="#4de8e0" stroke="#d5fff0" stroke-width="2"/><path d="M74 157l-3 27h14l5-21 5 21h14l-3-27" fill="#8bcbb0" stroke="#d5fff0" stroke-width="3" stroke-linejoin="round"/><path d="M69 181h18v14H64q-4-8 5-14M93 181h18q9 6 5 14H98z" fill="#245b49" stroke="#d5fff0" stroke-width="2"/><path d="M83 91v-8h14v8" stroke="#d5fff0" stroke-width="5"/><rect x="51" y="17" width="78" height="76" rx="24" fill="#8bcbb0" stroke="#eafff5" stroke-width="3"/><path d="M59 35q30-22 62 0v35q-30 25-62 0z" fill="#07170f" stroke="#4de8e0" stroke-width="2"/><g class="bot-eyes"><ellipse cx="75" cy="52" rx="7" ry="9" fill="#c6ff4d"/><ellipse cx="105" cy="52" rx="7" ry="9" fill="#c6ff4d"/><circle cx="77" cy="50" r="2" fill="#fff"/><circle cx="107" cy="50" r="2" fill="#fff"/></g><path class="bot-mouth" d="M77 68q13 10 26 0" fill="none" stroke="#7bf0a8" stroke-width="4" stroke-linecap="round"/><path d="M51 47h-9v19h9M129 47h9v19h-9" fill="#367d63" stroke="#d5fff0" stroke-width="3"/><circle cx="45" cy="57" r="5" fill="#c6ff4d"/><circle cx="135" cy="57" r="5" fill="#c6ff4d"/><path d="M90 11v6M85 11h10" stroke="#4de8e0" stroke-width="3" stroke-linecap="round"/></g></svg>' });
+  var art = el('div', { class: 'coach-bot', html: '<svg viewBox="0 0 180 220" role="img" aria-label="Friendly humanoid chess coach robot"><defs><linearGradient id="botMetal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#eafff5"/><stop offset=".45" stop-color="#8bcbb0"/><stop offset="1" stop-color="#367d63"/></linearGradient><linearGradient id="botGlass" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#123e32"/><stop offset="1" stop-color="#061b17"/></linearGradient></defs><ellipse cx="90" cy="211" rx="48" ry="7" fill="#000" opacity=".22"/><g class="bot-body"><path d="M70 91h40l8 13-4 53H66l-4-53z" fill="url(#botMetal)" stroke="#d5fff0" stroke-width="2"/><path d="M72 105h36l4 39H68z" fill="#164b3b" stroke="#4de8e0" stroke-width="2"/><rect x="78" y="116" width="24" height="18" rx="5" fill="#07170f"/><path d="M83 125h14" stroke="#7bf0a8" stroke-width="3" stroke-linecap="round"/><circle cx="90" cy="110" r="3" fill="#c6ff4d"/><path d="M67 106Q52 108 48 124l-8 29q-2 9 7 11 7 1 10-7l13-29" fill="#8bcbb0" stroke="#d5fff0" stroke-width="3" stroke-linejoin="round"/><circle cx="45" cy="159" r="8" fill="#4de8e0" stroke="#d5fff0" stroke-width="2"/><g class="bot-arm"><path d="M113 106q15 2 19 18l8 29q2 9-7 11-7 1-10-7l-13-29" fill="#8bcbb0" stroke="#d5fff0" stroke-width="3" stroke-linejoin="round"/><circle cx="135" cy="159" r="8" fill="#4de8e0" stroke="#d5fff0" stroke-width="2"/></g><path d="M74 157l-3 27h14l5-21 5 21h14l-3-27" fill="#8bcbb0" stroke="#d5fff0" stroke-width="3" stroke-linejoin="round"/><path d="M69 181h18v14H64q-4-8 5-14M93 181h18q9 6 5 14H98z" fill="#245b49" stroke="#d5fff0" stroke-width="2"/><path d="M83 91v-8h14v8" stroke="#d5fff0" stroke-width="5"/><rect x="51" y="17" width="78" height="76" rx="24" fill="#8bcbb0" stroke="#eafff5" stroke-width="3"/><path d="M59 35q30-22 62 0v35q-30 25-62 0z" fill="#07170f" stroke="#4de8e0" stroke-width="2"/><g class="bot-eyes"><ellipse cx="75" cy="52" rx="7" ry="9" fill="#c6ff4d"/><ellipse cx="105" cy="52" rx="7" ry="9" fill="#c6ff4d"/><circle cx="77" cy="50" r="2" fill="#fff"/><circle cx="107" cy="50" r="2" fill="#fff"/></g><path class="bot-brows" d="M68 39q7-5 14 0M98 39q7-5 14 0" fill="none" stroke="#c6ff4d" stroke-width="3" stroke-linecap="round"/><path class="bot-mouth" d="M77 68q13 10 26 0" fill="none" stroke="#7bf0a8" stroke-width="4" stroke-linecap="round"/><path d="M51 47h-9v19h9M129 47h9v19h-9" fill="#367d63" stroke="#d5fff0" stroke-width="3"/><circle cx="45" cy="57" r="5" fill="#c6ff4d"/><circle cx="135" cy="57" r="5" fill="#c6ff4d"/><path d="M90 11v6M85 11h10" stroke="#4de8e0" stroke-width="3" stroke-linecap="round"/></g></svg>' });
   card.appendChild(art);
   card.appendChild(el('div', { class: 'puzzle-coach-copy' }, el('b', null, T('Your chess coach', 'Coach caturmu')), el('p', null, message)));
   return card;
@@ -439,7 +464,7 @@ function introStep(L, main, foot, goStep) {
 }
 
   function mount(root, fn, v, draw) { hostRedraw = fn; view = v; var host = el('div', { class: 'px px-' + v }); root.appendChild(host); draw(host); }
-  window.PxKit = { el: el, btn: btn, board: board, sprite: sprite, toArr: toArr, sqName: sqName, T: T };
+  window.PxKit = { explain: function (fen, u) { var p = C.Position.fromFen(fen); return coachExplanation(p, p.parseUci(u)); }, el: el, btn: btn, board: board, sprite: sprite, toArr: toArr, sqName: sqName, T: T };
   window.Study = {
     puzzle: function (root, fn) { mount(root, fn, 'puzzles', renderPuzzle); },
     learn: function (root, fn) { mount(root, fn, 'learn', renderLearn); },

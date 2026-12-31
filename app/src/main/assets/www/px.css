@@ -52,7 +52,7 @@
 .px:not(#_) .xsq.dot.cap::after{left:3%;top:3%;width:94%;height:94%;background:none;border:4px solid rgba(5,36,20,.55);z-index:2}
 .px:not(#_) .xsq.moving{z-index:3}
 .px:not(#_) .xsq.good{background:var(--mint);box-shadow:inset 0 0 0 3px #0b8a46}
-.px:not(#_) .xsq.bad{background:var(--coral)}
+.px:not(#_) .xsq.bad{background-image:linear-gradient(rgba(255,82,82,.52),rgba(255,82,82,.52))}
 .px:not(#_) .xsq.unsure{box-shadow:inset 0 0 0 2px var(--gold)}
 .px:not(#_) .xsq.unsure::before{content:"?";position:absolute;right:0;top:0;width:13px;height:13px;border-radius:50%;background:var(--gold);border:1px solid #fff;font:900 9px/11px var(--body);text-align:center;color:var(--ink);z-index:2}
 .px:not(#_) .xsq.pulse i.xpc{animation:px-pulse 1.1s ease-in-out infinite}
@@ -176,3 +176,26 @@
 /* Match the main analysis board palette and piece scale exactly. */
 .px:not(#_) .xsq.last{background-color:rgba(255,221,51,.38);box-shadow:inset 0 0 0 2px rgba(255,221,51,.35)}
 .px:not(#_) .xsq.sel{background-color:rgba(255,235,59,.55)}
+
+/* Puzzle: panah (sama dengan Game Review), sorotan hint, tombol Yakin, dan Coach. */
+.px:not(#_) .board{position:relative}
+.px:not(#_) .board.can-drag{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.px:not(#_) svg.board-arrow{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
+.px:not(#_) .xsq.hint-from,.px:not(#_) .xsq.coach-from{background-image:linear-gradient(rgba(255,221,51,.55),rgba(255,221,51,.55))}
+.px:not(#_) .xsq.hint-to,.px:not(#_) .xsq.coach-to{background-image:linear-gradient(rgba(63,178,127,.5),rgba(63,178,127,.5))}
+.px:not(#_) .next.next-confirm{background:#d93a3a;border-color:#ffb0b0;color:#fff;box-shadow:0 0 14px rgba(255,82,82,.5)}
+.px:not(#_) .puzzle-coach{display:flex;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:12px}
+.px:not(#_) .coach-bot{flex:0 0 92px}
+.px:not(#_) .coach-bot svg{display:block;width:92px;height:auto;overflow:visible}
+.px:not(#_) .puzzle-coach-copy{flex:1;min-width:0}
+.px:not(#_) .puzzle-coach-copy p{margin:4px 0 0}
+.px:not(#_) .bot-body{animation:px-bot-idle 2.4s ease-in-out infinite}
+.px:not(#_) .bot-eyes{transform-box:fill-box;transform-origin:center;animation:px-bot-blink 3.6s infinite}
+.px:not(#_) .bot-mouth{transform-box:fill-box;transform-origin:center;animation:px-bot-talk .42s ease-in-out 12 alternate}
+.px:not(#_) .bot-brows{animation:px-bot-brow 1.6s ease-in-out 3}
+.px:not(#_) .bot-arm{transform-origin:115px 110px;animation:px-bot-explain 1.6s ease-in-out 3}
+@keyframes px-bot-idle{50%{transform:translateY(-4px)}}
+@keyframes px-bot-blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
+@keyframes px-bot-talk{to{transform:scaleY(1.9)}}
+@keyframes px-bot-brow{50%{transform:translateY(-4px)}}
+@keyframes px-bot-explain{50%{transform:rotate(-28deg)}}
