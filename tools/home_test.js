@@ -106,14 +106,50 @@ const SHOTS = process.env.UISHOT;
   for (let i = 0; i < 6; i++) { const u = await move(true); if (!u) break; await tap(u); await page.waitForTimeout(900); }
   ok((await cur()).s === 'right', 'puzzle bisa diselesaikan');
   await shot('puzzle_right');
+  await page.click('#next');
+  ok((await page.textContent('#next')).match(/Sure\?|Yakin\?/) && await page.evaluate(() => getComputedStyle(document.querySelector('#next')).backgroundColor) === 'rgb(217, 58, 58)', 'Next pertama: Yakin? berwarna merah');
   await page.click('#next'); await page.waitForTimeout(600);
   const first = await cur();
   for (let k = 1; k <= 3; k++) { await tap(await move(false)); await page.waitForTimeout(1200); if (k < 3) ok((await cur()).left === 3 - k && (await cur()).fen === first.fen, 'sisa kesempatan ' + (3 - k)); }
-  ok((await cur()).s === 'failed', 'kesempatan habis');
-  await page.waitForTimeout(2600);
-  ok((await cur()).fen !== first.fen && (await cur()).left === 3, 'ganti puzzle setelah kesempatan habis');
-  await page.click('#bulb1'); await page.click('#bulb2'); await page.click('#bulb3');
+  ok((await cur()).s === 'coach' && (await cur()).fen === first.fen, 'kesempatan habis: Coach menunjukkan solusi');
+  const look = () => page.evaluate(() => {
+    const z = window.Study.current(), u = z.p.moves[z.step], board = document.querySelector('#home .boardwrap .board'), svg = board.querySelector('svg.board-arrow');
+    const b = board.getBoundingClientRect(), r = svg && svg.getBoundingClientRect(), tip = svg && svg.querySelector('polygon').getAttribute('points').split(' ')[0].split(',').map(Number);
+    const to = board.querySelector('[data-sq=' + u.slice(2, 4) + ']').getBoundingClientRect(), k = b.width / 8;
+    const bg = s => getComputedStyle(board.querySelector('[data-sq=' + s + ']')).backgroundImage;
+    const bot = document.querySelector('.coach-bot svg');
+    return {
+      over: !!r && Math.abs(r.x - b.x) < 3 && Math.abs(r.y - b.y) < 3 && Math.abs(r.width - b.width) < 5,
+      tip: !!r && Math.abs(r.x + tip[0] * r.width / 8 - (to.x + to.width / 2)) < k * .15 && Math.abs(r.y + tip[1] * r.height / 8 - (to.y + to.height / 2)) < k * .15,
+      marks: bg(u.slice(0, 2)) !== 'none' && bg(u.slice(2, 4)) !== 'none',
+      bot: bot ? bot.getBoundingClientRect().width : 0, anim: bot ? getComputedStyle(bot.querySelector('.bot-mouth')).animationName : ''
+    };
+  });
+  let v = await look();
+  ok(v.over && v.tip && v.marks, 'solusi: panah di atas papan, ujung di petak tujuan, dua petak disorot');
+  ok(v.bot > 60 && v.bot < 120 && v.anim !== 'none', 'Coach ringkas dan beranimasi');
+  await shot('puzzle_coach');
+  await page.click('#next'); await page.click('#next'); await page.waitForTimeout(600);
+  ok((await cur()).fen !== first.fen && (await cur()).left === 3, 'ganti puzzle setelah Next dua kali');
+  await page.click('#bulb1');
+  ok(await page.evaluate(() => { const z = window.Study.current(), c = document.querySelector('#home [data-sq=' + z.p.moves[z.step].slice(0, 2) + ']'); return getComputedStyle(c).backgroundImage !== 'none' && !document.querySelector('#home svg.board-arrow'); }), 'hint 1 menyorot petak asal, belum ada panah');
+  await page.click('#bulb2'); v = await look();
+  ok(v.over && v.tip && v.marks, 'hint 2: panah dan petak tujuan tepat');
+  await page.click('#bulb3');
   ok((await page.textContent('#hintText')).length > 0, 'tiga hint bisa dibuka');
+  // seret dengan sentuhan sungguhan (CDP), bukan klik
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  const du = await move(true), mid = async q => { const r = await page.locator('#home [data-sq=' + q + ']').boundingBox(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  await page.locator('#home .boardwrap').scrollIntoViewIfNeeded();
+  const p0 = await mid(du.slice(0, 2)), p1 = await mid(du.slice(2, 4)), before = await page.evaluate(() => window.Study.current().step);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p0] });
+  for (let i = 1; i <= 8; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: p0.x + (p1.x - p0.x) * i / 8, y: p0.y + (p1.y - p0.y) * i / 8 }] }); await page.waitForTimeout(16); }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(400);
+  ok(await page.evaluate(() => window.Study.current().step) > before, 'bidak bisa diseret dengan jari');
+  // Coach tidak boleh menyebut skakmat sebagai skak biasa
+  const mate = await page.evaluate(() => window.PxKit.explain('6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1', 'd1d8'));
+  ok(/checkmate|skakmat/.test(mate) && !/gives check|memberi skak/.test(mate), 'penjelasan skakmat benar');
   ok(!(await page.textContent('#home')).match(/Mate in|Brilliant|Show answer/), 'jenis puzzle dan Show Answer tidak tampil');
 
   await home(); await page.click('#hmLearn'); await page.waitForTimeout(400); await shot('learn');

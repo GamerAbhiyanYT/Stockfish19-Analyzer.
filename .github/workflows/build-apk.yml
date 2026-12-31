@@ -49,6 +49,11 @@ jobs:
           node tools/perft_test.js
           node tools/engine_test.js
           node tools/opening_test.js
+      - name: Uji layar (Puzzle, Belajar, Scan, impor) di Chromium
+        run: |
+          npm install --no-save --prefix /tmp/pw playwright@1.63.0
+          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
+          NODE_PATH=/tmp/pw/node_modules node tools/home_test.js
       - name: Bangun APK (mengunduh jaringan NNUE resmi + kompilasi Stockfish dengan NDK)
         run: |
           chmod +x gradlew
