@@ -2443,6 +2443,7 @@
       if (k === 'depth') { var sel = $('#reviewDepth'); sel.value = String(v); if (sel.value !== String(v)) { var o = document.createElement('option'); o.value = v; o.textContent = v; sel.appendChild(o); sel.value = String(v); } sel.dispatchEvent(new Event('change')); return; }
       S[k] = v; settingChanged(true); renderEngineSettings();
     },
+    paste: pasteText, pgnError: function (t) { try { importPgnText(t); return ''; } catch (e) { return trm(e.message); } },
     store: store, toast: toast, pieceNode: pieceNode, copy: copyText, startReview: startReview, snapshot: snapshot,
     newGame: function (fen) { saveCurrent(); var ok = newGame(fen); if (ok) { S.flip = !!fen && fen.split(' ')[1] === 'b'; saveSettings(); layoutBoard(); renderBoard(); } return ok; },
     moveCount: function () { return game.moves.length; },

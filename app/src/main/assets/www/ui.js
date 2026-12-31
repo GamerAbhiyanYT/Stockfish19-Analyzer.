@@ -124,20 +124,18 @@
   /* -------------------------------------------------------------------- layar */
   var root = el('div'); root.id = 'home'; root.hidden = true; document.body.appendChild(root);
   var modal = el('div'); modal.id = 'uiModal'; modal.hidden = true; document.body.appendChild(modal);
-  var view = 'main', stack = [], opt = { bot: 'dewi', color: 'w', time: '10|0' }, filter = 'all', scanMode = false, scanInfo = '';
+  var view = 'main', stack = [], opt = { bot: 'dewi', color: 'w', time: '10|0' }, filter = 'all', scanMode = false;
   var NAV = ['main', 'profile', 'settings'];
 
   function show(v) {
     v = v || 'main'; if (v === 'home') v = 'main';
     if (window.Study && v !== view) window.Study.leave();
-    if (v !== 'review') fromBoard = false;
     view = v; root.hidden = false; render(); root.scrollTop = 0;
   }
   function hide() { root.hidden = true; chrome(); }
-  var fromBoard = false;
   function header(title, right) {
     var h = el('div', 'u-head');
-    add(h, btn('u-back', '‹', function () { if (view === 'review' && fromBoard) toBoard(); else show('main'); }), el('h1', '', title), right);
+    add(h, btn('u-back', '‹', function () { show('main'); }), el('h1', '', title), right);
     return h;
   }
   function pill(text, fn) { return fn ? btn('u-pill', text, fn) : el('span', 'u-pill', text); }
@@ -152,8 +150,7 @@
     Array.prototype.slice.call(root.childNodes).forEach(function (c) { if (c !== navBar.el) root.removeChild(c); });
     root.className = 'v-' + view;
     root.classList.toggle('liquid-off', !store('homeLiquid', true));
-    var fn = { main: renderMain, profile: renderProfile, settings: renderSettings, bots: renderBots, review: renderImport,
-      history: renderHistory, editor: renderEditor, puzzles: renderPuzzles, learn: renderLearn, about: renderAbout }[view] || renderMain;
+    var fn = { main: renderMain, profile: renderProfile, settings: renderSettings, bots: renderBots, history: renderHistory, editor: renderEditor, puzzles: renderPuzzles, learn: renderLearn, about: renderAbout }[view] || renderMain;
     fn();
     navBar.sync(view);
   }
@@ -329,9 +326,9 @@
     var daily = window.Study && window.Study.daily();
     if (daily) {
       var d = btn('m-card m-daily', undefined, function () { window.Study.open(daily); show('puzzles'); }); d.id = 'mDaily';
-      var white = daily.fen.split(' ')[1] === 'w', mate = daily.theme.indexOf('mate') === 0;
+      var white = daily.fen.split(' ')[1] === 'w';
       var tx = el('span', 'm-tx');
-      add(tx, el('b', '', tr('Puzzle of the day')), el('small', '', (white ? tr('White to move') : tr('Black to move')) + ', ' + (mate ? tr('Mate in {n}', { n: daily.theme.slice(4) }) : tr('Find the best move'))),
+      add(tx, el('b', '', tr('Puzzle of the day')), el('small', '', (white ? tr('White to move') : tr('Black to move')) + '. ' + tr('Find the move.')),
         el('em', '', tr('Try it') + ' ›'), el('span', 'u-pill', (daily.rating < 900 ? tr('Easy') : daily.rating < 1400 ? tr('Medium') : tr('Hard')) + ' • ' + daily.rating));
       add(d, miniBoard(daily.fen), tx); root.appendChild(d);
     }
@@ -347,8 +344,7 @@
     var two = el('div', 'm-two');
     var hc = btn('m-card', undefined, function () { show('history'); }); hc.id = 'hmHistory';
     add(hc, icon('history'), add(el('span', 'm-tx'), el('b', '', tr('History & analysis')), el('small', '', tr('Saved games')), el('small', '', tr('{n} games', { n: list.length }))));
-    var total = window.LESSONS ? window.LESSONS.length : 0, doneN = Object.keys(store('lessons', {})).length;
-    var pct = total ? Math.round(100 * doneN / total) : 0;
+    var pct = window.Study ? window.Study.percent() : 0;
     var lc = btn('m-card', undefined, function () { show('learn'); }); lc.id = 'mCourse';
     var bar = el('span', 'u-bar'); add(bar, el('i')); bar.firstChild.style.width = pct + '%';
     add(lc, icon('learn'), add(el('span', 'm-tx'), el('b', '', tr('Chess course')), el('small', '', tr('{n}% done', { n: pct })), bar));
@@ -405,7 +401,14 @@
   var top = document.getElementById('top');
   var back = btn('', '‹', function () { show('main'); }); back.id = 'bHome'; back.title = 'Home';
   var title = el('h1'); title.id = 'viewTitle';
-  var imp = btn('', tr('Import FEN / PGN'), function () { fromBoard = true; show('review'); }); imp.id = 'bImport';
+  var imp = btn('', tr('Import FEN / PGN'), function () {
+    window.ImportSheet.open({ paste: AX.paste, submit: function (type, text, ok) {
+      if (type === 'FEN') { try { C.Position.fromFen(text); } catch (e) { return window.trm(e.message); } if (!AX.newGame(text)) return tr('This position cannot be opened'); ok(); toBoard(); return ''; }
+      var bad = AX.pgnError(text); if (bad) return bad;
+      if (!AX.loadPgn(text)) return tr('This position cannot be opened');
+      ok(); toBoard(); AX.startReview(); return '';
+    } });
+  }); imp.id = 'bImport';
   if (top) { top.insertBefore(back, top.firstChild); top.insertBefore(title, back.nextSibling); top.appendChild(imp); }
   var eng = btn('', '', function () { openSheet(); });
   eng.id = 'bEngine';
@@ -496,22 +499,6 @@
   grip.addEventListener('pointercancel', function () { pull = null; sheetBox.style.transform = ''; });
 
   /* --------------------------------------------------------------- impor */
-  function renderImport() {
-    root.appendChild(header(tr('Game Review')));
-    var ta = el('textarea'); ta.id = 'hmPgn'; ta.rows = 9; ta.placeholder = tr('Paste PGN or FEN text here…'); ta.spellcheck = false;
-    root.appendChild(ta);
-    var go = btn('u-cta', tr('Analyze the whole game'), function () {
-      var t = ta.value.trim();
-      if (/^([pnbrqkPNBRQK1-8]+\/){7}[pnbrqkPNBRQK1-8]+( |$)/.test(t)) { if (AX.newGame(t)) { hide(); AX.tab('analysis'); } return; }
-      if (!AX.loadPgn(t)) return;
-      hide(); AX.tab('analysis'); AX.startReview();
-    });
-    go.id = 'impGo';
-    add(root, go, AX.moveCount() ? btn('u-wide', tr('Analyze the current game'), function () { hide(); AX.tab('analysis'); AX.startReview(); }) : null,
-      btn('u-wide', tr('Open analysis board'), function () { AX.newGame(); hide(); AX.tab('analysis'); }));
-    root.lastChild.id = 'hmAnalysis';
-  }
-
   /* ------------------------------------------------------------- riwayat */
   function renderHistory() {
     root.appendChild(header(tr('History')));
@@ -578,31 +565,12 @@
     } catch (e) { return window.trm(e.message); }
     return '';
   }
-  function openEditor() { fromFen(AX.currentFen()); scanMode = false; scanInfo = ''; show('editor'); }
+  function openEditor() { fromFen(AX.currentFen()); scanMode = false; window.FenScan.reset(); show('editor'); }
   function pieceEl(code) { return AX.pieceNode(('PNBRQK'.indexOf(code[1]) + 1) | ((code[0] === 'w' ? 0 : 1) << 3)); }
-  function scanFile(file) {
-    var img = new Image();
-    img.onload = function () {
-      scanInfo = tr('Reading the board…'); render();
-      window.BoardScan.read(img, ed.flip).then(function (b) {
-        ed.board = b; scanMode = false;
-        scanInfo = tr('{n} pieces read. Check the board and fix any mistakes.', { n: b.filter(Boolean).length }); render();
-      }).catch(function () { scanInfo = tr('The image could not be read.'); render(); });
-    };
-    img.onerror = function () { scanInfo = tr('The image could not be read.'); render(); };
-    img.src = URL.createObjectURL(file);
-  }
   function renderEditor() {
     root.appendChild(header(tr('FEN maker')));
-    root.appendChild(segmented([['manual', tr('Set up by hand')], ['scan', tr('Scan an image')]], scanMode ? 'scan' : 'manual', function (m) { scanMode = m === 'scan'; scanInfo = ''; render(); }));
-    if (scanMode) {
-      var drop = el('label', 'e-drop'), inp = el('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.id = 'edFile';
-      inp.onchange = function () { if (inp.files[0]) scanFile(inp.files[0]); };
-      add(drop, el('b', '', tr('Choose a board screenshot')), el('small', '', tr('Works with flat digital boards, not photos of a real board.')), inp);
-      root.appendChild(drop);
-      var side = btn('u-wide', ed.flip ? tr('Black is at the bottom') : tr('White is at the bottom'), function () { ed.flip = !ed.flip; render(); }); root.appendChild(side);
-    }
-    if (scanInfo) { var si = el('p', 'u-note', scanInfo); si.id = 'scanInfo'; root.appendChild(si); }
+    root.appendChild(segmented([['manual', tr('Set up by hand')], ['scan', tr('Scan an image')]], scanMode ? 'scan' : 'manual', function (m) { scanMode = m === 'scan'; window.FenScan.reset(); render(); }));
+    if (scanMode) { window.FenScan.render(root, render, function (fen) { if (AX.newGame(fen)) { hide(); AX.tab('analysis'); } }); return; }
     var bd = el('div', 'ed-board');
     for (var i = 0; i < 64; i++) {
       var r = ed.flip ? Math.floor(i / 8) : 7 - Math.floor(i / 8), f = ed.flip ? 7 - i % 8 : i % 8;
@@ -643,7 +611,7 @@
     window.Study.puzzle(root, render);
   }
   function renderLearn() {
-    root.appendChild(header(tr('Learn'), pill(window.Study.xp() + ' XP')));
+    root.appendChild(header(tr('Learn'), pill(window.Study.xp() + ' XP  ·  ★ ' + window.Study.stars() + '/' + window.COURSE.length * 3)));
     window.Study.learn(root, render);
   }
 
@@ -788,9 +756,10 @@
     render: function () { if (!root.hidden) render(); chrome(); },
     back: function () {
       if (!modal.hidden) { closeModal(); return true; }
+      if (window.ImportSheet.close()) return true;
+      if (window.Study && window.Study.back()) return true;
       if (sheet.classList.contains('open')) { closeSheet(); return true; }
       if (root.hidden) { show('main'); return true; }
-      if (view === 'review' && fromBoard) { toBoard(); return true; }
       if (view !== 'main') { show('main'); return true; }
       return false;
     }

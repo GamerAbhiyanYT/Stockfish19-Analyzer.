@@ -1,209 +1,458 @@
 /*
  * Copyright (C) 2026 GamerAbhiyan — GPL-3.0-or-later (bagian dari proyek yang memuat Stockfish).
- * Teka-teki dan pelajaran dengan papan latihan sendiri (tidak menyentuh permainan utama).
+ * Puzzle campuran dan jalur belajar, dengan papan sendiri (tidak menyentuh permainan utama).
  */
 (function () {
   'use strict';
-  var C = window.Chess;
-  function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
-  function btn(cls, text, fn) { var b = el('button', cls, text); b.type = 'button'; b.onclick = fn; return b; }
-  function tr(s, p) { return window.tr(s, p); }
-  function txt(pair) { return pair[window.I18N.getLang() === 'id' ? 1 : 0]; }
+  var C = window.Chess, COURSE = window.COURSE;
+  function T(en, id) { return window.I18N.getLang() === 'id' ? id : en; }
+  function P(s) { var a = s.split('|'); return T(a[0], a[1] || a[0]); }
   function store(k, d) { var v = window.AX.store.get(k, d); return v === null || v === undefined ? d : v; }
-
-  function board(o, redraw) {
-    var bd = el('div', 'ed-board'), pos = o.pos, legal = pos.legalMoves();
-    for (var i = 0; i < 64; i++) {
-      var r = o.flip ? Math.floor(i / 8) : 7 - Math.floor(i / 8), f = o.flip ? 7 - i % 8 : i % 8;
-      (function (sq) {
-        var cls = 'ed-sq ' + ((sq + (sq >> 3)) % 2 ? 'l' : 'd');
-        if (sq === o.sel || (o.last && (sq === o.last.from || sq === o.last.to))) cls += ' hi';
-        if (legal.some(function (m) { return m.from === o.sel && m.to === sq; })) cls += ' dot';
-        var c = btn(cls, undefined, function () {
-          if (!o.onMove) return;
-          var ms = legal.filter(function (m) { return m.from === o.sel && m.to === sq; });
-          if (ms.length) { o.sel = -1; o.onMove(ms.filter(function (m) { return m.promo === C.Q; })[0] || ms[0]); return; }
-          var p = pos.board[sq];
-          o.sel = p && C.colorOf(p) === pos.turn ? sq : -1; redraw();
-        });
-        c.dataset.sq = 'abcdefgh'[sq & 7] + ((sq >> 3) + 1);
-        if (pos.board[sq]) c.appendChild(window.AX.pieceNode(pos.board[sq]));
-        bd.appendChild(c);
-      })(r * 8 + f);
-    }
-    return bd;
+  function keep(k, v) { window.AX.store.set(k, v); }
+  function sound(n) { window.AX.sound(n); }
+  var hostRedraw = function () {}, view = '';
+  function redraw() { var h = document.getElementById('home'); if (h && !h.hidden && h.classList.contains('v-' + view)) hostRedraw(); }
+function el(tag, attrs) {
+  var n = document.createElement(tag);
+  for (var k in attrs || {}) { var v = attrs[k]; if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') n.className = v; else if (k === 'html') n.innerHTML = v; else if (k.slice(0, 2) === 'on') n[k] = v; else n.setAttribute(k, v === true ? '' : v); }
+  for (var i = 2; i < arguments.length; i++) [arguments[i]].flat(3).forEach(function (c) { if (c !== null && c !== undefined && c !== false) n.appendChild(typeof c === 'object' ? c : document.createTextNode(c)); });
+  return n;
+}
+function btn(cls, label, fn, id) { return el('button', { type: 'button', class: cls, onclick: fn, id: id }, label); }
+function sprite(code) { var i = 'PNBRQK'.indexOf(code[1]); return el('i', { class: 'xpc', style: 'background-image:url(' + window.ChessAssets.pieces + ');background-position:' + (i * 20) + '% ' + (code[0] === 'w' ? '0%' : '100%') }); }
+function codeOf(p) { return p ? (C.colorOf(p) === 0 ? 'w' : 'b') + 'PNBRQK'[[C.P, C.N, C.B, C.R, C.Q, C.K].indexOf(C.typeOf(p))] : null; }
+function sqName(s) { return 'abcdefgh'[s & 7] + ((s >> 3) + 1); }
+function toArr(fen) { var b = new Array(64).fill(null); fen.split(' ')[0].split('/').forEach(function (row, r) { var f = 0; row.split('').forEach(function (ch) { if (/\d/.test(ch)) f += +ch; else { b[(7 - r) * 8 + f] = (ch === ch.toUpperCase() ? 'w' : 'b') + ch.toUpperCase(); f++; } }); }); return b; }
+// o: {cells:[64], flip, cls:{sq:'a b'}, onTap, coords}
+function board(o) {
+  var bd = el('div', { class: 'board' });
+  for (var i = 0; i < 64; i++) {
+    var r = o.flip ? (i / 8 | 0) : 7 - (i / 8 | 0), f = o.flip ? 7 - i % 8 : i % 8, s = r * 8 + f;
+    var cell = el('button', { type: 'button', class: 'xsq ' + ((r + f) % 2 ? '' : 'd ') + ((o.cls && o.cls[s]) || ''), 'data-sq': sqName(s), 'aria-label': sqName(s), tabindex: o.onTap ? 0 : -1 });
+    if (o.onTap) cell.onclick = (function (s) { return function () { o.onTap(s); }; })(s);
+    if (o.onDrag) cell.addEventListener('pointerdown', (function (s) { return function (e) { if (e.pointerType === 'mouse' && e.button !== 0) return; o.onDrag('start', s, e); }; })(s));
+    if (o.coords !== false && i % 8 === 0) cell.appendChild(el('b', null, String(r + 1)));
+    if (o.coords !== false && i >= 56) cell.appendChild(el('b', { class: 'file' }, 'abcdefgh'[f]));
+    if (o.cells[s]) cell.appendChild(sprite(o.cells[s]));
+    bd.appendChild(cell);
   }
-  function sanMove(pos, san) {
-    var legal = pos.legalMoves(), t = san.replace(/[+#]+$/, '');
-    for (var i = 0; i < legal.length; i++) if (pos.san(legal[i], legal).replace(/[+#]+$/, '') === t) return legal[i];
-    return null;
-  }
-
-  /* ----------------------------------------------------------------- teka-teki */
-  var VAL = [0, 1, 3, 3, 5, 9, 100];
-  var pz = null, timer = 0, kind = 'best';
-  function stats() { var s = store('puzzle', null); return s && s.solved ? s : { rating: 800, solved: {}, right: 0, total: 0 }; }
-  // "Brilliant": langkah pertama menaruh bidak bernilai di petak yang bisa direbut bidak lebih murah (pengorbanan).
-  function isSacrifice(p) {
-    if (p.sac !== undefined) return p.sac;
-    var pos = C.Position.fromFen(p.fen), m = pos.parseUci(p.moves[0]);
-    var mine = VAL[C.typeOf(pos.board[m.from])], got = pos.board[m.to] ? VAL[C.typeOf(pos.board[m.to])] : 0;
-    pos.make(m);
-    p.sac = mine >= 3 && got < mine && pos.legalMoves().some(function (r) { return r.to === m.to && VAL[C.typeOf(pos.board[r.from])] < mine; });
-    return p.sac;
-  }
-  function ofKind(k) {
-    return (window.PUZZLES || []).filter(function (p) {
-      if (k === 'mate') return p.theme.indexOf('mate') === 0;
-      if (k === 'brilliant') return isSacrifice(p);
-      return p.theme.indexOf('mate') !== 0;
+  if (o.onDrag) {
+    bd.addEventListener('pointerup', function (e) {
+      var target = document.elementFromPoint(e.clientX, e.clientY), cell = target && target.closest ? target.closest('.xsq') : null;
+      if (!cell) { o.onDrag('cancel', -1, e); return; }
+      var name = cell.getAttribute('data-sq'), sq = 'abcdefgh'.indexOf(name.charAt(0)) + (parseInt(name.slice(1), 10) - 1) * 8;
+      o.onDrag('end', sq, e);
     });
+    bd.addEventListener('pointercancel', function (e) { o.onDrag('cancel', -1, e); });
+  }
+  var wrap = el('div', { class: 'boardwrap' }, bd);
+  if (o.arrow) {
+    function xy(s) { var file = s & 7, rank = s >> 3; return [(o.flip ? 7 - file : file) * 100 + 50, (o.flip ? rank : 7 - rank) * 100 + 50]; }
+    var a = xy(o.arrow.from), b = xy(o.arrow.to);
+    wrap.appendChild(el('div', { class: 'board-arrow-layer', html: '<svg viewBox="0 0 800 800" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="puzzleArrowHead" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#c6ff4d"/></marker></defs><path d="M' + a[0] + ' ' + a[1] + ' L' + b[0] + ' ' + b[1] + '" fill="none" stroke="#c6ff4d" stroke-width="13" stroke-linecap="round" marker-end="url(#puzzleArrowHead)" opacity=".96"/></svg>' }));
+  }
+  return wrap;
+}
+function cellsOf(pos) { var a = []; for (var s = 0; s < 64; s++) a.push(codeOf(pos.board[s])); return a; }
+function sanMove(pos, san) {
+  var legal = pos.legalMoves(), t = san.replace(/0/g, 'O').replace(/[+#!?]+$/g, '');
+  for (var i = 0; i < legal.length; i++) if (pos.san(legal[i], legal).replace(/[+#]+$/, '') === t) return legal[i];
+  return null;
+}
+// Papan yang bisa dimainkan: st = {pos, sel, cls, flip}
+function playable(st, onMove, redraw) {
+  var legal = st.pos.legalMoves(), cls = Object.assign({}, st.cls), dragFrom = -1, suppressTap = false;
+  function add(s, c) { cls[s] = (cls[s] || '') + ' ' + c; }
+  if (st.sel >= 0) { add(st.sel, 'sel'); legal.forEach(function (m) { if (m.from === st.sel) add(m.to, st.pos.board[m.to] || ((m.from & 7) !== (m.to & 7) && codeOf(st.pos.board[m.from])[1] === 'P') ? 'dot cap' : 'dot'); }); }
+  function choose(s) {
+    var ms = legal.filter(function (m) { return m.from === st.sel && m.to === s; });
+    if (ms.length) { st.sel = -1; onMove(ms.filter(function (m) { return m.promo === C.Q; })[0] || ms[0]); return; }
+    var p = st.pos.board[s]; st.sel = p && C.colorOf(p) === st.pos.turn ? s : -1; redraw();
+  }
+  return board({ cells: cellsOf(st.pos), flip: st.flip, cls: cls, arrow: st.arrow || null,
+    onTap: onMove ? function (s) { if (suppressTap) { suppressTap = false; return; } choose(s); } : null,
+    onDrag: onMove ? function (phase, s) {
+      if (phase === 'start') { var p = st.pos.board[s]; dragFrom = p && C.colorOf(p) === st.pos.turn ? s : -1; return; }
+      if (phase === 'cancel') { dragFrom = -1; return; }
+      if (dragFrom < 0) return;
+      var from = dragFrom; dragFrom = -1;
+      if (from !== s) {
+        var ms = legal.filter(function (m) { return m.from === from && m.to === s; });
+        if (ms.length) { suppressTap = true; st.sel = -1; onMove(ms.filter(function (m) { return m.promo === C.Q; })[0] || ms[0]); setTimeout(function(){ suppressTap = false; }, 80); }
+        else { suppressTap = true; st.sel = from; choose(s); setTimeout(function(){ suppressTap = false; }, 80); }
+      }
+    } : null
+  });
+}
+function burst(node) {
+  var cols = ['#c6ff4d', '#4de8e0', '#ffd84d', '#7bf0a8'], b = el('div', { class: 'burst' });
+  for (var i = 0; i < 16; i++) { var a = i / 16 * 6.283; b.appendChild(el('s', { style: 'background:' + cols[i % 4] + ';--x:' + Math.cos(a) * 130 + 'px;--y:' + Math.sin(a) * 130 + 'px' })); }
+  node.appendChild(b); setTimeout(function () { b.remove(); }, 900);
+}
+function soundFor(pos, m, mine) {   // pos = posisi SEBELUM langkah m
+  var code = codeOf(pos.board[m.from]), q = pos.clone(); q.make(m);
+  if (q.inCheck()) return 'move-check';
+  if (m.promo) return 'promote';
+  if (code[1] === 'K' && Math.abs((m.from & 7) - (m.to & 7)) === 2) return 'castle';
+  if (pos.board[m.to] || (code[1] === 'P' && (m.from & 7) !== (m.to & 7))) return 'capture';
+  return mine ? 'move-self' : 'move-opponent';
+}
+function slide(root, from, to) {
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  var a = root.querySelector('[data-sq=' + sqName(from) + ']'), b = root.querySelector('[data-sq=' + sqName(to) + ']'), pc = b && b.querySelector('.xpc');
+  if (!a || !pc || !pc.animate) return;
+  var x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); b.classList.add('moving');
+  pc.animate([{ transform: 'translate(' + (x.left - y.left) + 'px,' + (x.top - y.top) + 'px)' }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.3,.7,.2,1)' }).onfinish = function () { b.classList.remove('moving'); };
+}
+  /* ------------------------------------------------------------ puzzle */
+  var pz = null, pool = null, newT = 0;
+  function stats() { var s = store('puzzle', null); s = s && s.solved ? s : { rating: 800, solved: {}, right: 0, total: 0 }; if (!s.list) s.list = []; return s; }
+  function build() {   // campuran: taktik/mat/brilliant dari daftar, prediksi balasan lawan, dan beberapa soal tulisan tangan
+    if (pool) return pool;
+  var out = [];
+  [['2r1R1k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1', 'c8e8'],            // balasan lawan
+   ['k6Q/8/2K5/8/8/8/8/8 b - - 0 1', 'a8a7'],
+   ['rn1qkbnr/ppp2p1p/3p2p1/4p3/2B1P1b1/2N2N2/PPPP1PPP/R1BQK2R w KQkq - 0 5', 'f3e5 g4d1 c4f7 e8e7 c3d5']   // pengorbanan menteri
+  ].forEach(function (a) { out.push({ fen: a[0], moves: a[1].split(' '), rating: 1000, rare: true }); });
+  (window.PUZZLES || []).forEach(function (z, i) {
+    out.push({ fen: z.fen, moves: z.moves, rating: z.rating });
+    if (z.moves.length < 2) return;
+    var p = C.Position.fromFen(z.fen), m = p.parseUci(z.moves[0]); p.make(m); var l = p.legalMoves(), back = l.filter(function (r) { return r.to === m.to; });
+    // prediksi balasan lawan: hanya bila jawabannya pasti (satu langkah sah, atau satu rekaptur yang sama dengan garis mesin)
+    if (l.length === 1 || (back.length === 1 && p.moveUci(back[0]) === z.moves[1])) out.push({ fen: p.fen(), moves: [z.moves[1]], rating: z.rating, rare: true });
+  });
+    pool = out; return out;
   }
   function pick() {
-    var all = ofKind(kind), s = stats();
-    if (!all.length) all = window.PUZZLES || [];
-    var free = all.filter(function (p) { return !s.solved[p.fen]; });
+    var s = stats(), n = store('puzzleN', 0), all = build(), rare = n % 4 === 3;
+    var free = all.filter(function (p) { return !s.solved[p.fen] && (!rare || p.rare); });
+    if (!free.length) free = all.filter(function (p) { return !s.solved[p.fen]; });
     if (!free.length) free = all.slice();
     free.sort(function (a, b) { return Math.abs(a.rating - s.rating) - Math.abs(b.rating - s.rating); });
-    var near = free.slice(0, 6);
+    var near = free.slice(0, 6); keep('puzzleN', n + 1);
     return near[Math.floor(Math.random() * near.length)];
   }
-  function newPuzzle(p) {
-    clearTimeout(timer);
-    p = p || pick(); if (!p) { pz = null; return; }
-    var pos = C.Position.fromFen(p.fen);
-    pz = { p: p, pos: pos, flip: pos.turn === 1, sel: -1, last: null, step: 0, state: 'play', clean: true, rated: false, msg: '' };
+  function setPuzzle(z) {
+    var pos = C.Position.fromFen(z.fen);
+    pz = { p: z, pos: pos, flip: pos.turn === 1, sel: -1, step: 0, hints: 0, left: 3, cls: {}, state: 'play', nextConfirm: false };
   }
-  function daily() {
-    var list = (window.PUZZLES || []).filter(function (p) { return p.theme === 'mate1'; });
-    if (!list.length) list = window.PUZZLES || [];
-    return list.length ? list[Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000) % list.length] : null;
+  function newPuzzle(delay) {
+    clearTimeout(newT); pz = { state: 'loading' }; redraw();
+    newT = setTimeout(function () { setPuzzle(pick()); redraw(); }, delay === undefined ? 250 : delay);
   }
-  function rate(ok) {
-    if (pz.rated) return;
-    pz.rated = true;
-    var s = stats(), exp = 1 / (1 + Math.pow(10, (pz.p.rating - s.rating) / 400));
-    if (!s.solved[pz.p.fen]) {
-      s.rating = Math.round(Math.max(400, s.rating + 40 * ((ok ? 1 : 0) - exp)));
-      s.total++; if (ok) s.right++;
-      s.solved[pz.p.fen] = 1;
-      window.AX.store.set('puzzle', s);
+  // Rating hanya berubah sekali per soal; hint dan salah jawab mengurangi nilai yang didapat.
+  function record(ok) {
+    var s = stats(), z = pz.p, before = s.rating;
+    if (!s.solved[z.fen]) {
+      var exp = 1 / (1 + Math.pow(10, ((z.rating || 800) - s.rating) / 400)), gain = Math.max(0.25, 1 - 0.2 * pz.hints - 0.2 * (3 - pz.left));
+      var d = ok ? Math.max(1, Math.round(40 * (1 - exp) * gain)) : -Math.round(40 * exp);
+      s.rating = Math.max(400, s.rating + d); s.total++; if (ok) s.right++; s.solved[z.fen] = 1;
     }
+    s.list.push({ r: s.rating, ok: ok ? 1 : 0, h: pz.hints }); s.list = s.list.slice(-20); keep('puzzle', s); pz.delta = s.rating - before;
   }
-  function apply(m) { pz.pos.make(m); pz.last = { from: m.from, to: m.to }; pz.step++; }
-  function tryMove(m, redraw) {
-    if (pz.state !== 'play') return;
-    var u = pz.pos.moveUci(m), probe = pz.pos.clone(); probe.make(m);
-    var mates = probe.inCheck() && !probe.legalMoves().length;
-    if (u !== pz.p.moves[pz.step] && !mates) { pz.clean = false; rate(false); pz.msg = 'wrong'; redraw(); return; }
-    apply(m); pz.msg = '';
-    if (mates || pz.step >= pz.p.moves.length) { pz.state = 'done'; rate(pz.clean); window.AX.sound('game-end'); redraw(); return; }
-    pz.state = 'wait'; window.AX.sound('move-self'); redraw();
-    timer = setTimeout(function () { apply(pz.pos.parseUci(pz.p.moves[pz.step])); pz.state = 'play'; window.AX.sound('move-opponent'); redraw(); }, 500);
-  }
-  function renderPuzzle(root, redraw) {
-    if (!pz) newPuzzle();
-    var seg = el('div', 'u-seg');
-    [['best', 'Best move'], ['brilliant', 'Brilliant'], ['mate', 'Checkmate']].forEach(function (k) {
-      if (!ofKind(k[0]).length) return;
-      var b = btn(kind === k[0] ? 'on' : '', tr(k[1]), function () { kind = k[0]; newPuzzle(); redraw(); }); b.id = 'pz-' + k[0]; seg.appendChild(b);
-    });
-    root.appendChild(seg);
-    if (!pz) { root.appendChild(el('p', 'u-note', tr('No puzzles are available in this build.'))); return; }
-    var black = C.Position.fromFen(pz.p.fen).turn === 1, mate = pz.p.theme.indexOf('mate') === 0;
-    var head = el('div', 'z-head');
-    head.appendChild(el('b', '', black ? tr('Black to move') : tr('White to move')));
-    head.appendChild(el('small', '', (mate ? tr('Mate in {n}', { n: pz.p.theme.slice(4) }) : tr('Find the best move')) + ' · ' + pz.p.rating));
-    root.appendChild(head);
-    pz.onMove = function (m) { tryMove(m, redraw); };
-    root.appendChild(board(pz, redraw));
-    var msg = pz.state === 'done' ? (pz.clean ? tr('Solved!') : tr('Finished, with help or mistakes.')) : pz.msg === 'wrong' ? tr('Not that one. Try again.') : pz.msg === 'hint' ? tr('Look at the highlighted piece.') : tr('Tap a piece, then its target square.');
-    var m = el('div', 'z-msg' + (pz.msg === 'wrong' ? ' bad' : pz.state === 'done' ? ' good' : ''), msg); m.id = 'pzMsg'; root.appendChild(m);
-    var row = el('div', 'z-btns');
-    if (pz.state === 'play') {
-      row.appendChild(btn('', tr('Hint'), function () { pz.clean = false; pz.msg = 'hint'; pz.sel = pz.pos.parseUci(pz.p.moves[pz.step]).from; redraw(); }));
-      row.appendChild(btn('primary', tr('Show answer'), function () {
-        pz.clean = false; rate(false); pz.state = 'wait';
-        (function next() {
-          if (pz.step >= pz.p.moves.length) { pz.state = 'done'; redraw(); return; }
-          apply(pz.pos.parseUci(pz.p.moves[pz.step])); redraw(); timer = setTimeout(next, 700);
-        })();
-      }));
-    }
-    var nx = btn(pz.state === 'done' ? 'primary wide' : 'skip', tr('Next puzzle'), function () { rate(false); newPuzzle(); redraw(); });
-    nx.id = 'pzNext'; row.appendChild(nx);
-    root.appendChild(row);
-  }
-
-  /* ------------------------------------------------------------------- belajar */
-  var ls = null, unit = 0;
-  var PIECE = { pawn: '♟', knight: '♞', bishop: '♝', rook: '♜', queen: '♛', king: '♚' };
-  function doneMap() { return store('lessons', {}); }
-  function loadStep(lesson, i) {
-    var st = lesson.steps[i];
-    ls = { lesson: lesson, i: i, pos: C.Position.fromFen(st.fen), demo: st.demo ? st.demo.split(' ') : [], sel: -1, last: null, done: false, msg: '' };
-  }
-  function renderLearn(root, redraw) {
-    var done = doneMap();
-    if (!ls) {
-      var cats = window.LESSON_CATS, mine = window.LESSONS.filter(function (l) { return l.cat === unit; });
-      var n = mine.filter(function (l) { return done[l.id]; }).length;
-      var banner = el('div', 'l-unit'), bar = el('span', 'u-bar'); bar.appendChild(el('i')); bar.firstChild.style.width = (100 * n / mine.length) + '%';
-      banner.appendChild(el('b', '', tr('Unit {n}', { n: unit + 1 }) + ' · ' + txt(cats[unit]))); banner.appendChild(bar);
-      root.appendChild(banner);
-      var path = el('div', 'l-path'), open = true;
-      mine.forEach(function (l, i) {
-        var locked = !open && !done[l.id];
-        var node = btn('l-node' + (done[l.id] ? ' done' : locked ? ' locked' : ' now'), undefined, function () { loadStep(l, 0); redraw(); });
-        node.id = 'lesson-' + l.id; node.disabled = locked;
-        node.style.marginLeft = [18, 44, 60, 40, 18, 6][i % 6] + '%';
-        node.appendChild(el('span', '', (PIECE[l.id] || ['♟', '♞', '♝', '♜', '♛', '♚'][(i + unit) % 6]) + '\uFE0E'));
-        var t = el('span'); t.appendChild(el('b', '', txt(l.title))); t.appendChild(el('small', '', done[l.id] ? tr('Done') + ' ✓' : locked ? tr('Locked') : tr('Start')));
-        node.appendChild(t); path.appendChild(node);
-        if (!done[l.id]) open = false;
-      });
-      root.appendChild(path);
-      root.appendChild(el('div', 'h-day', tr('Other units')));
-      var chips = el('div', 'l-chips');
-      cats.forEach(function (c, i) { if (i !== unit) { var b = btn('', (i + 1) + ' · ' + txt(c), function () { unit = i; redraw(); }); b.id = 'unit-' + i; chips.appendChild(b); } });
-      root.appendChild(chips);
-      return;
-    }
-    var l = ls.lesson, st = l.steps[ls.i];
-    var top = el('div', 'l-unit'), pb = el('span', 'u-bar'); pb.appendChild(el('i')); pb.firstChild.style.width = (100 * (ls.i + 1) / l.steps.length) + '%';
-    top.appendChild(el('b', '', txt(l.title))); top.appendChild(pb); root.appendChild(top);
-    root.appendChild(el('p', 'l-text', txt(st.text)));
-    var waiting = !!st.task && !ls.demo.length && !ls.done;
-    ls.onMove = waiting ? function (m) {
-      var want = sanMove(ls.pos, st.task);
-      if (want && ls.pos.moveUci(m) === ls.pos.moveUci(want)) { ls.pos.make(m); ls.last = { from: m.from, to: m.to }; ls.done = true; ls.msg = tr('Correct!'); window.AX.sound('move-self'); }
-      else { ls.msg = tr('Not that one. Try again.'); window.AX.sound('illegal'); }
+function moveNow(z, m, mine, cls) {   // jalankan langkah dengan suara dan data animasi
+  sound(soundFor(z.pos, m, mine)); z.pos.make(m); z.anim = m; z.cls = {}; z.cls[m.from] = z.cls[m.to] = cls;
+}
+function answer(m) {
+  var z = pz, pos = z.pos, u = pos.moveUci(m), probe = pos.clone(); probe.make(m); z.nextConfirm = false;
+  // Hanya langkah UCI yang benar-benar ada dalam solusi yang diterima.
+  if (u !== z.p.moves[z.step]) {
+    z.left--; z.state = 'wrong'; z.show = probe; z.anim = m; z.cls = {}; z.cls[m.from] = z.cls[m.to] = 'bad'; z.shake = true; sound('illegal');
+    if (!z.left) record(false);
+    redraw();
+    setTimeout(function () {
+      if (pz !== z) return;
+      z.show = null; z.cls = {};
+      if (z.left) { z.state = 'play'; redraw(); return; }
+      z.state = 'coach';
+      var correct = z.pos.parseUci(z.p.moves[z.step]);
+      z.cls[correct.from] = 'coach-from'; z.cls[correct.to] = 'coach-to';
+      z.coachText = coachExplanation(z.pos, correct);
       redraw();
-    } : null;
-    root.appendChild(board(ls, redraw));
-    var msg = el('div', 'z-msg' + (ls.done ? ' good' : ''), ls.msg || (waiting ? tr('Your move') : tr('Press Next to continue'))); msg.id = 'lsMsg'; root.appendChild(msg);
-    var row = el('div', 'z-btns');
-    row.appendChild(btn('', tr('Lessons'), function () { ls = null; redraw(); }));
-    row.appendChild(btn('', tr('Restart'), function () { loadStep(l, ls.i); redraw(); }));
-    var more = ls.demo.length, last = ls.i === l.steps.length - 1;
-    var nx = btn('primary wide', !more && last ? tr('Finish') : tr('Next'), function () {
-      if (ls.demo.length) {
-        var m = sanMove(ls.pos, ls.demo.shift());
-        if (m) { ls.pos.make(m); ls.last = { from: m.from, to: m.to }; window.AX.sound('move-self'); }
-      } else if (!last) loadStep(l, ls.i + 1);
-      else { var d = doneMap(); d[l.id] = 1; window.AX.store.set('lessons', d); ls = null; }
-      redraw();
-    });
-    nx.id = 'lsNext'; nx.disabled = waiting;
-    row.appendChild(nx);
-    root.appendChild(row);
+    }, 850);
+    return;
   }
+  moveNow(z, m, true, 'good'); z.step++;
+  if (z.step >= z.p.moves.length) { z.state = 'right'; record(true); redraw(); setTimeout(function () { if (pz === z) sound('game-end'); }, 280); var w = document.querySelector('.boardwrap'); if (w) burst(w); return; }
+  z.state = 'wait'; redraw();
+  setTimeout(function () { if (pz !== z) return; moveNow(z, z.pos.parseUci(z.p.moves[z.step]), false, 'last'); z.step++; z.state = 'play'; redraw(); }, 600);
+}
+function pieceName(code) {
+  return ({ P: T('pawn','pion'), N: T('knight','kuda'), B: T('bishop','gajah'), R: T('rook','benteng'), Q: T('queen','menteri'), K: T('king','raja') })[code ? code[1] : ''] || T('piece','bidak');
+}
+function coachExplanation(pos, m) {
+  var p = codeOf(pos.board[m.from]), q = pos.clone(), san = pos.san(m, pos.legalMoves()); q.make(m);
+  if (m.promo) return T('This pawn promotes to a queen. Promotion creates a decisive material advantage.', 'Pion ini promosi menjadi menteri. Promosi memberi keunggulan materi yang menentukan.');
+  if (pos.board[m.to] || (p && p[1] === 'P' && (m.from & 7) !== (m.to & 7))) return T('The correct move is ' + san + '. Your ' + pieceName(p) + ' captures on ' + sqName(m.to) + '. Calculate the opponent’s best recapture before moving.', 'Langkah yang benar adalah ' + san + '. ' + pieceName(p) + ' milikmu menangkap di ' + sqName(m.to) + ' dan memenangkan materi. Perhatikan siapa yang menjaga petak itu sebelum bergerak.');
+  if (q.inCheck()) return T('The correct move is ' + san + '. It gives check, forcing the opponent to respond and limiting their choices.', 'Langkah yang benar adalah ' + san + '. Langkah ini memberi skak sehingga lawan harus merespons dan pilihannya menjadi terbatas.');
+  if (!q.legalMoves().length) return T('The correct move is ' + san + '. It delivers checkmate and ends the game.', 'Langkah yang benar adalah ' + san + '. Ini menghasilkan skakmat dan mengakhiri permainan.');
+  return T('The correct move is ' + san + ': move your ' + pieceName(p) + ' from ' + sqName(m.from) + ' to ' + sqName(m.to) + '. This improves its activity and creates the key threat in this position.', 'Langkah yang benar adalah ' + san + ': pindahkan ' + pieceName(p) + ' dari ' + sqName(m.from) + ' ke ' + sqName(m.to) + '. Langkah ini meningkatkan aktivitas bidak dan menciptakan ancaman utama pada posisi ini.');
+}
+function hintText(level) {
+  var m = pz.pos.parseUci(pz.p.moves[pz.step]), code = codeOf(pz.pos.board[m.from]), probe = pz.pos.clone(); probe.make(m);
+  var san = pz.pos.san(m, pz.pos.legalMoves());
+  if (level === 1) return T('Look closely at your ' + pieceName(code) + ' on ' + sqName(m.from) + '. It has an important role in this position.', 'Perhatikan ' + pieceName(code) + ' milikmu di ' + sqName(m.from) + '. Bidak ini memiliki peran penting pada posisi sekarang.');
+  if (level === 2) return T('The move to look for is ' + sqName(m.from) + ' → ' + sqName(m.to) + '. Follow the arrow on the board.', 'Cari langkah dari ' + sqName(m.from) + ' → ' + sqName(m.to) + '. Ikuti panah pada papan.');
+  if (pz.pos.board[m.to] || (code && code[1] === 'P' && (m.from & 7) !== (m.to & 7))) return T('Tactical idea: ' + san + ' captures on ' + sqName(m.to) + '. Calculate the opponent’s best recapture.', 'Ide taktis: ' + san + ' menangkap di ' + sqName(m.to) + '. Hitung kemungkinan terbaik lawan untuk mengambil kembali bidakmu.');
+  if (probe.inCheck()) return T('Tactical idea: ' + san + ' gives check. Calculate the opponent’s forced replies before choosing.', 'Ide taktis: ' + san + ' memberi skak. Hitung balasan paksa lawan sebelum memilih.');
+  return T('Tactical idea: ' + san + ' improves your piece and creates a concrete threat. Look at the squares it attacks after moving.', 'Ide taktis: ' + san + ' meningkatkan posisi bidakmu dan menciptakan ancaman nyata. Perhatikan petak yang diserangnya setelah bergerak.');
+}
+function coachCard(message, mood) {
+  var card = el('section', { class: 'puzzle-coach ' + (mood || 'guide'), 'aria-label': 'Puzzle coach' });
+  var art = el('div', { class: 'coach-bot', html: '<svg viewBox="0 0 180 220" role="img" aria-label="Friendly humanoid chess coach robot"><defs><linearGradient id="botMetal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#eafff5"/><stop offset=".45" stop-color="#8bcbb0"/><stop offset="1" stop-color="#367d63"/></linearGradient><linearGradient id="botGlass" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#123e32"/><stop offset="1" stop-color="#061b17"/></linearGradient></defs><ellipse cx="90" cy="211" rx="48" ry="7" fill="#000" opacity=".22"/><g class="bot-body"><path d="M70 91h40l8 13-4 53H66l-4-53z" fill="url(#botMetal)" stroke="#d5fff0" stroke-width="2"/><path d="M72 105h36l4 39H68z" fill="#164b3b" stroke="#4de8e0" stroke-width="2"/><rect x="78" y="116" width="24" height="18" rx="5" fill="#07170f"/><path d="M83 125h14" stroke="#7bf0a8" stroke-width="3" stroke-linecap="round"/><circle cx="90" cy="110" r="3" fill="#c6ff4d"/><path d="M67 106Q52 108 48 124l-8 29q-2 9 7 11 7 1 10-7l13-29M113 106q15 2 19 18l8 29q2 9-7 11-7 1-10-7l-13-29" fill="#8bcbb0" stroke="#d5fff0" stroke-width="3" stroke-linejoin="round"/><circle cx="45" cy="159" r="8" fill="#4de8e0" stroke="#d5fff0" stroke-width="2"/><circle cx="135" cy="159" r="8" fill="#4de8e0" stroke="#d5fff0" stroke-width="2"/><path d="M74 157l-3 27h14l5-21 5 21h14l-3-27" fill="#8bcbb0" stroke="#d5fff0" stroke-width="3" stroke-linejoin="round"/><path d="M69 181h18v14H64q-4-8 5-14M93 181h18q9 6 5 14H98z" fill="#245b49" stroke="#d5fff0" stroke-width="2"/><path d="M83 91v-8h14v8" stroke="#d5fff0" stroke-width="5"/><rect x="51" y="17" width="78" height="76" rx="24" fill="#8bcbb0" stroke="#eafff5" stroke-width="3"/><path d="M59 35q30-22 62 0v35q-30 25-62 0z" fill="#07170f" stroke="#4de8e0" stroke-width="2"/><g class="bot-eyes"><ellipse cx="75" cy="52" rx="7" ry="9" fill="#c6ff4d"/><ellipse cx="105" cy="52" rx="7" ry="9" fill="#c6ff4d"/><circle cx="77" cy="50" r="2" fill="#fff"/><circle cx="107" cy="50" r="2" fill="#fff"/></g><path class="bot-mouth" d="M77 68q13 10 26 0" fill="none" stroke="#7bf0a8" stroke-width="4" stroke-linecap="round"/><path d="M51 47h-9v19h9M129 47h9v19h-9" fill="#367d63" stroke="#d5fff0" stroke-width="3"/><circle cx="45" cy="57" r="5" fill="#c6ff4d"/><circle cx="135" cy="57" r="5" fill="#c6ff4d"/><path d="M90 11v6M85 11h10" stroke="#4de8e0" stroke-width="3" stroke-linecap="round"/></g></svg>' });
+  card.appendChild(art);
+  card.appendChild(el('div', { class: 'puzzle-coach-copy' }, el('b', null, T('Your chess coach', 'Coach caturmu')), el('p', null, message)));
+  return card;
+}
+function renderPuzzle(main) {
+  if (!pz) setPuzzle(pick());
+  main.appendChild(el('div', { class: 'rating' }, el('span', { class: 'muted' }, 'Rating'), el('strong', { id: 'rating' }, String(stats().rating)), pz.delta ? el('b', { style: 'color:' + (pz.delta > 0 ? 'var(--mint)' : 'var(--coral)') }, (pz.delta > 0 ? '+' : '') + pz.delta) : null));
+  if (pz.state === 'loading') { main.appendChild(el('p', { class: 'task' }, T('Loading puzzle…', 'Memuat puzzle…'))); main.appendChild(el('div', { class: 'skel', id: 'skel' })); }
+  else {
+    var black = C.Position.fromFen(pz.p.fen).turn === 1;
+    var lost = pz.state === 'wrong' || pz.state === 'failed';
+    var msg = pz.state === 'right' ? T('Correct!', 'Benar!') : pz.state === 'coach' ? T('Let’s learn the correct move.', 'Mari pelajari langkah yang benar.') : pz.state === 'failed' ? T('No chances left.', 'Kesempatan habis.') : pz.state === 'wrong' ? T('Not this one.', 'Bukan itu.') : (black ? T('Black to move. Find the move.', 'Giliran Hitam. Temukan langkahnya.') : T('White to move. Find the move.', 'Giliran Putih. Temukan langkahnya.'));
+    main.appendChild(el('p', { class: 'task', id: 'task', style: 'color:' + (pz.state === 'right' ? 'var(--mint)' : lost ? 'var(--coral)' : 'var(--text)') }, msg));
+    main.appendChild(el('div', { class: 'tries', id: 'tries', 'data-left': pz.left, role: 'status' }, T('Chances', 'Kesempatan'), [1, 2, 3].map(function (i) { return el('i', { class: i > pz.left ? 'off' : '' }); })));
+    var cls = Object.assign({}, pz.cls), solution = null;
+    if ((pz.state === 'play' && pz.hints >= 1) || pz.state === 'coach') {
+      solution = pz.pos.parseUci(pz.p.moves[pz.step]);
+      cls[solution.from] = (cls[solution.from] || '') + (pz.state === 'coach' ? ' coach-from' : ' hint-from');
+      if (pz.hints >= 2 || pz.state === 'coach') cls[solution.to] = (cls[solution.to] || '') + (pz.state === 'coach' ? ' coach-to' : ' hint-to');
+    }
+    var st = { pos: pz.show || pz.pos, sel: pz.sel, flip: pz.flip, cls: cls, arrow: solution && (pz.hints >= 2 || pz.state === 'coach') ? { from: solution.from, to: solution.to } : null };
+    var bd = playable(st, pz.state === 'play' ? function (m) { pz.sel = -1; answer(m); } : null, function () { pz.sel = st.sel; redraw(); });
+    if (pz.shake) { bd.classList.add('shake'); pz.shake = false; }
+    main.appendChild(bd);
+    if (pz.anim) { var an = pz.anim, moved = codeOf((pz.show || pz.pos).board[an.to]); pz.anim = null; requestAnimationFrame(function () { slide(bd, an.from, an.to); if (moved && moved[1] === 'K' && Math.abs(an.to - an.from) === 2) { var k = an.to > an.from; slide(bd, an.from + (k ? 3 : -4), an.from + (k ? 1 : -1)); } }); }
+    if (pz.hints && pz.state === 'play') main.appendChild(el('p', { class: 'xcard hint-explanation', id: 'hintText' }, '💡 ' + pz.hintMsg));
+    if (pz.state === 'coach') main.appendChild(coachCard(pz.coachText || coachExplanation(pz.pos, pz.pos.parseUci(pz.p.moves[pz.step])), 'solution'));
+  }
+  var bulbs = el('div', { class: 'hints' }, [1, 2, 3].map(function (i) {
+    var used = pz.hints >= i, b = btn(used ? 'used' : '', el('span', { html: '<svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.700c.700.600 1 1.300 1 2.300h6c0-1 .300-1.700 1-2.300A7 7 0 0 0 12 2zM9 19h6v1.500H9zM10 21.500h4V23h-4z"/></svg>' }), function () { if (pz.state !== 'play' || pz.hints !== i - 1) return; pz.hints = i; pz.hintMsg = hintText(i); redraw(); }, 'bulb' + i);
+    b.setAttribute('aria-label', T('Hint ', 'Petunjuk ') + i); b.disabled = pz.state !== 'play' || pz.hints < i - 1; return b;
+  }));
+  var next = btn(pz.nextConfirm ? 'primary next next-confirm' : 'primary next', [pz.nextConfirm ? T('Sure?', 'Yakin?') : T('Next', 'Lanjut'), el('span', null, pz.nextConfirm ? '✓' : '→')], function () { if (!pz.nextConfirm) { pz.nextConfirm = true; redraw(); return; } if (pz.state === 'play' || pz.state === 'wait') record(false); newPuzzle(); }, 'next');
+  next.disabled = pz.state === 'loading' || pz.state === 'wrong' || pz.state === 'wait';
+  main.appendChild(el('div', { class: 'under' }, bulbs, next));
+  main.appendChild(perfCard());
+}
+function perfCard() {
+  var L = stats().list, card = el('div', { class: 'xcard', id: 'perf' }, el('h3', null, T('Last 20 puzzles', '20 puzzle terakhir')));
+  if (!L.length) { card.appendChild(el('p', { class: 'muted' }, T('No puzzles yet. Solve one to start your graph.', 'Belum ada puzzle. Selesaikan satu untuk memulai grafik.'))); return card; }
+  var lo = Math.min.apply(null, L.map(function (a) { return a.r; })) - 10, hi = Math.max.apply(null, L.map(function (a) { return a.r; })) + 10;
+  var pt = L.map(function (a, i) { return [34 + (L.length < 2 ? 0 : i * 280 / (L.length - 1)), 92 - (a.r - lo) / (hi - lo) * 80]; });
+  var line = pt.map(function (p) { return p.join(','); }).join(' ');
+  card.appendChild(el('div', { html: '<svg class="chart" viewBox="0 0 324 102" role="img" aria-label="rating"><g fill="#bfe0cf" font-size="9"><text x="0" y="15">' + (hi - 10) + '</text><text x="0" y="95">' + (lo + 10) + '</text></g><path d="M34 12H314M34 92H314" stroke="#3d7a5c" stroke-dasharray="3 4" fill="none"/><polygon points="34,96 ' + line + ' ' + pt[pt.length - 1][0] + ',96" fill="rgba(77,232,224,.16)"/><polyline points="' + line + '" fill="none" stroke="#4de8e0" stroke-width="2.5"/>' + pt.map(function (p, i) { return '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="4" fill="' + (L[i].ok ? '#7bf0a8' : '#ff6b6b') + '" stroke="#07170f"/>'; }).join('') + '</svg>' }));
+  var win = Math.round(100 * L.filter(function (a) { return a.ok; }).length / L.length), hint = (L.reduce(function (s, a) { return s + a.h; }, 0) / L.length).toFixed(1), streak = 0;
+  for (var i = L.length - 1; i >= 0 && L[i].ok; i--) streak++;
+  card.appendChild(el('div', { class: 'stats' }, [[win + '%', T('solved', 'berhasil'), 'var(--mint)'], [hint, T('hints avg.', 'rata2 hint'), 'var(--cyan)'], [streak, T('streak', 'streak'), 'var(--gold)']].map(function (a) { return el('div', null, el('strong', { style: 'color:' + a[2] }, String(a[0])), el('small', null, a[1])); })));
+  return card;
+}
+/* ------------------------------------------------------------ belajar */
+var prog = null, ls = null, hop;
+function loadProg() { var p = store('path', null); prog = p && p.stat ? p : { done: 0, seen: {}, stat: {}, intro: {} }; if (!prog.intro) prog.intro = {}; return prog; }
+function saveProg() { keep('path', prog); }
+function statOf(i) { return prog.stat[i] || (prog.stat[i] = { stars: 0, tries: 0, miss: 0 }); }
+function starTotal() { return Object.keys(prog.stat).reduce(function (a, k) { return a + prog.stat[k].stars; }, 0); }
+// 3: sempurna sekali coba tanpa salah latihan · 2: paling banyak 2 percobaan dan 2 salah · 1: lulus
+function starsFor(pct, tries, miss) { return pct === 100 && tries === 1 && !miss ? 3 : tries <= 2 && miss <= 2 ? 2 : 1; }
+function starRow(n) { return el('div', { class: 'stars', 'aria-label': n + '/3' }, [1, 2, 3].map(function (i) { return el(i <= n ? 'span' : 's', null, '★'); })); }
+function xp() { return loadProg().done * 50; }
+function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.random() * (i + 1) | 0, t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+function bankOf(i) {
+  var L = COURSE[i];
+  if (L.final) { var all = []; COURSE.forEach(function (x, j) { if (!x.final) all = all.concat(bankOf(j)); }); return all; }
+  var bank = [], n = L.f.length;
+  L.f.forEach(function (f, k) {
+    var g = L.f[(k + 1) % n], h = L.f[(k + 2) % n];
+    bank.push({ key: i + 'a' + k, L: i, sec: f[0], ask: 'Which statement is true?|Pernyataan mana yang benar?', right: f[1], wrong: [f[2], g[2]] });
+    bank.push({ key: i + 'b' + k, L: i, sec: f[0], ask: 'Which statement is FALSE?|Pernyataan mana yang SALAH?', right: f[2], wrong: [g[1], h[1]] });
+    [1, 2].forEach(function (v) { bank.push({ key: i + 't' + v + k, L: i, sec: f[0], tf: 1, say: f[v], right: v === 1 ? 'True|Benar' : 'False|Salah', wrong: [v === 1 ? 'False|Salah' : 'True|Benar'] }); });
+  });
+  L.p.forEach(function (p, k) { bank.push({ key: i + 'p' + k, L: i, sec: L.s.length - 1, fen: p[0], san: p[1], why: p[2] }); });
+  return bank;
+}
+function makeExam(i, avoid) {
+  var bank = bankOf(i), fresh = shuffle(bank.filter(function (q) { return !avoid[q.key]; })), used = shuffle(bank.filter(function (q) { return avoid[q.key]; }));
+  var seenText = {}, out = [];
+  fresh.concat(used).forEach(function (q) { var id = q.fen ? q.fen + q.san : q.tf ? q.say : q.right; if (out.length < 5 && !seenText[id]) { seenText[id] = 1; out.push(q); } });
+  return out.map(function (q) { if (!q.fen) q.opts = q.tf ? ['True|Benar', 'False|Salah'] : shuffle([q.right].concat(q.wrong)); return q; });
+}
+var XS = [0, 74, 108, 74, 0, -74, -108, -74];
+function tileXY(i, n, w) { return [w / 2 + XS[i % 8] * Math.min(1, w / 380), (n - 1 - i) * 92 + 70]; }
+function tileSVG(state, stars) {
+  var c = state === 'done' ? ['#7bf0a8', '#2fae68', '#1f7f4c'] : state === 'now' ? ['#ffe978', '#e0ab1e', '#a97a0c'] : ['#3a6552', '#24463a', '#18342a'];
+  var icon = state === 'done' ? '<path d="M36 34l8 8 17-15" fill="none" stroke="#052414" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>' :
+    state === 'now' ? '<path d="M48 17l6 12 13 2-9 9 2 13-12-6-12 6 2-13-9-9 13-2z" fill="#fff" stroke="#8a6200" stroke-width="2" stroke-linejoin="round"/>' :
+    '<g stroke="#bfe0cf" stroke-width="4" fill="none"><path d="M41 33v-6a7 7 0 0 1 14 0v6"/></g><rect x="37" y="32" width="22" height="17" rx="4" fill="#bfe0cf"/>';
+  return '<svg viewBox="0 0 96 84"><ellipse cx="48" cy="74" rx="44" ry="10" fill="rgba(0,0,0,.35)"/><path d="M4 34L48 58V74L4 50z" fill="' + c[1] + '"/><path d="M92 34L48 58V74L92 50z" fill="' + c[2] + '"/><path d="M48 10L92 34 48 58 4 34z" fill="' + c[0] + '" stroke="#eafff1" stroke-opacity=".5" stroke-width="1.5"/>' + icon + (state === 'done' ? [0, 1, 2].map(function (k) { return '<path transform="translate(' + (27 + k * 21) + ' ' + (k === 1 ? -3 : 3) + ')" d="M0-9l2.6 5.6 6 .7-4.500 4.1 1.3 6L0 4.300l-5.400 3.100 1.300-6-4.500-4.100 6-.7z" fill="' + (k < stars ? '#ffd84d' : '#24463a') + '" stroke="#07170f" stroke-width="1.500"/>'; }).join('') : '') + '</svg>';
+}
+function renderLearn(main) {
+  loadProg();
+  var n = COURSE.length, map = el('div', { class: 'map', style: 'height:' + (n * 92 + 60) + 'px' }); main.appendChild(map);
+  var w = map.clientWidth || 360, cur = Math.min(prog.done, n - 1);
+  if (prog.done >= n) main.insertBefore(el('div', { class: 'hero', id: 'course' }, el('h2', null, T('Course complete', 'Semua pelajaran selesai')), el('strong', null, '★ ' + starTotal() + '/' + n * 3), starRow(Math.round(starTotal() / n))), map);
+  function path(a, b) { var d = ''; for (var i = a; i <= b; i++) { var q = tileXY(i, n, w); d += (i === a ? 'M' : 'L') + q[0] + ' ' + (q[1] + 8); } return d; }
+  map.appendChild(el('div', { html: '<svg class="trail" width="' + w + '" height="' + (n * 92 + 60) + '"><path d="' + path(0, n - 1) + '" fill="none" stroke="#3d7a5c" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 13"/>' + (cur ? '<path d="' + path(0, cur) + '" fill="none" stroke="#7bf0a8" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/>' : '') + '</svg>' }));
+  for (var i = 0; i < n; i++) (function (i) {
+    var st = i < prog.done ? 'done' : i === prog.done ? 'now' : 'lock', p = tileXY(i, n, w);
+    var b = el('button', { type: 'button', class: 'tile ' + st, id: 'node' + i, style: 'left:' + p[0] + 'px;top:' + (p[1] - 34) + 'px;z-index:' + (i === cur ? 2 : 1), html: tileSVG(st, st === 'done' ? statOf(i).stars : 0),
+      'aria-label': P(COURSE[i].t) + ', ' + (st === 'done' ? T('completed', 'selesai') + ', ' + statOf(i).stars + T(' of 3 stars', ' dari 3 bintang') : st === 'now' ? T('current', 'sedang dipelajari') : T('locked', 'terkunci')) });
+    b.onclick = function () { if (st === 'lock') { b.classList.remove('wig'); void b.offsetWidth; b.classList.add('wig'); return; } openLesson(i); };
+    map.appendChild(b);
+  })(i);
+  var from = tileXY(hop !== undefined ? hop : cur, n, w), to = tileXY(cur, n, w);
+  var pawn = el('div', { class: 'hero-pawn', id: 'pawn', 'aria-hidden': 'true' }, sprite('wP'));
+  var side = -30; pawn.style.left = (to[0] + side) + 'px'; pawn.style.top = (to[1] - 14) + 'px'; map.appendChild(pawn);
+  if (hop !== undefined && hop !== cur && pawn.animate && !matchMedia('(prefers-reduced-motion:reduce)').matches) {
+    pawn.animate([{ left: (from[0] + side) + 'px', top: (from[1] - 14) + 'px' }, { left: ((from[0] + to[0]) / 2 + side) + 'px', top: (Math.min(from[1], to[1]) - 90) + 'px', offset: .5 }, { left: (to[0] + side) + 'px', top: (to[1] - 14) + 'px' }], { duration: 700, delay: 250, easing: 'ease-in-out', fill: 'backwards' });
+    hop = undefined;
+  }
+  var scroller = main.parentNode; requestAnimationFrame(function () { scroller.scrollTop = Math.max(0, map.offsetTop + to[1] - scroller.clientHeight / 2); });
+}
+var lessonBox = null;
+function openLesson(i, step) {
+  closeLesson(true); loadProg();
+  ls = { i: i, step: step === undefined ? (prog.intro[i] || i < prog.done ? 1 : 0) : step, sec: 0, demo: 0, prac: 0, k: 0, free: false, st: null, exam: null, q: 0, score: 0, missed: {}, picked: null, msg: '', ok: false };
+  lessonBox = el('div', { class: 'px px-modal' }); document.body.appendChild(lessonBox); drawLesson();
+}
+function closeLesson(silent) {
+  if (!lessonBox) return false; clearInterval(ls.timer); lessonBox.remove(); lessonBox = null; ls = null;
+  if (silent !== true) redraw();
+  return true;
+}
+function fenBoard(fen) { return board({ cells: toArr(fen) }); }
+function drawLesson() {
+  if (ls.step === 4 && !ls.exam) ls.exam = makeExam(ls.i, prog.seen);
+  var L = COURSE[ls.i], main = el('main'), foot = el('footer'), names = [T('Try it', 'Pengenalan'), T('Explanation', 'Penjelasan'), 'Demo', T('Practice', 'Latihan'), T('Exam', 'Ujian')];
+  var head = el('header', null, el('h2', { class: 'grow' }, P(L.t)), btn('chip', '✕', function () { closeLesson(); }, 'lsClose'));
+  head.lastChild.setAttribute('aria-label', T('Close', 'Tutup'));
+  main.appendChild(el('div', { class: 'steps' }, names.map(function (x, k) { return el('i', { class: k <= ls.step ? 'on' : '' }); })));
+  main.appendChild(el('p', { class: 'muted' }, (ls.step + 1) + '/5 · ' + names[ls.step]));
+  function goStep(k) { ls.step = k; ls.st = null; ls.msg = ''; drawLesson(); }
+  if (ls.step === 0) introStep(L, main, foot, goStep);
+  else if (ls.step === 1) {
+    var s = L.s[ls.sec];
+    main.appendChild(el('h3', null, P(s[0]))); main.appendChild(el('p', null, P(s[1]))); main.appendChild(fenBoard(s[2]));
+    main.appendChild(el('p', { class: 'muted' }, T('Part ', 'Bagian ') + (ls.sec + 1) + '/' + L.s.length));
+    if (ls.sec) foot.appendChild(btn('', T('Back', 'Kembali'), function () { ls.sec--; drawLesson(); }));
+    foot.appendChild(btn('primary grow', T('Continue', 'Lanjut'), function () { if (ls.sec < L.s.length - 1) { ls.sec++; drawLesson(); } else goStep(2); }, 'lsNext'));
+  } else if (ls.step === 2) {
+    var moves = L.d[1].split(' '), pos = C.Position.fromFen(L.d[0]), cls = {};
+    for (var k = 0; k < ls.demo; k++) { var m = sanMove(pos, moves[k]); if (!m) break; cls = {}; cls[m.from] = cls[m.to] = 'last'; pos.make(m); }
+    main.appendChild(board({ cells: cellsOf(pos), cls: cls }));
+    main.appendChild(el('p', { class: 'task' }, moves.map(function (x, k) { return el('span', { style: 'margin:0 4px;color:' + (k < ls.demo ? 'var(--lime)' : 'var(--muted)') }, x); })));
+    main.appendChild(btn('info wide', ls.demo >= moves.length ? T('↺ Replay', '↺ Putar ulang') : T('▶ Play the moves', '▶ Putar langkah'), function () {
+      clearInterval(ls.timer); var me = ls; ls.demo = 0; drawLesson(); ls.timer = setInterval(function () { if (ls !== me || me.step !== 2 || me.demo >= moves.length) { clearInterval(me.timer); return; } me.demo++; drawLesson(); }, 700);
+    }, 'lsPlay'));
+    foot.appendChild(btn('', T('Back', 'Kembali'), function () { goStep(1); }));
+    foot.appendChild(btn('primary grow', T('Practise', 'Latihan'), function () { clearInterval(ls.timer); goStep(3); }, 'lsNext'));
+  } else if (ls.step === 3) {
+    var pr = L.p[ls.prac];
+    if (!ls.st) ls.st = { pos: C.Position.fromFen(pr[0]), sel: -1, cls: {} };
+    var want = ls.ok ? null : sanMove(ls.st.pos, pr[1]);
+    main.appendChild(el('p', { class: 'task' }, ls.st.pos.turn ? T('Black to move. Play the right move.', 'Giliran Hitam. Mainkan langkah yang tepat.') : T('White to move. Play the right move.', 'Giliran Putih. Mainkan langkah yang tepat.')));
+    main.appendChild(playable(ls.st, ls.ok ? null : function (m) {
+      var st = ls.st, san = st.pos.san(m, st.pos.legalMoves());
+      if (st.pos.moveUci(m) === st.pos.moveUci(want)) { st.pos.make(m); st.cls = {}; st.cls[m.from] = st.cls[m.to] = 'good'; ls.ok = true; ls.msg = T('Correct! ', 'Benar! ') + P(pr[2]); }
+      else { statOf(ls.i).miss++; saveProg(); st.cls = {}; st.cls[m.to] = 'bad'; ls.msg = san + T(' is not it. ', ' bukan jawabannya. ') + P(pr[2]); }
+      drawLesson();
+    }, drawLesson));
+    main.appendChild(el('p', { class: ls.ok ? 'ok' : ls.msg ? 'err' : 'muted', id: 'pracMsg' }, ls.msg || T('Tap a piece, then its square.', 'Ketuk bidak, lalu petaknya.')));
+    foot.appendChild(btn('', T('Back', 'Kembali'), function () { ls.ok = false; goStep(2); }));
+    var nx = btn('primary grow', T('Take the exam', 'Mulai ujian'), function () { ls.ok = false; ls.graded = false; ls.exam = makeExam(ls.i, prog.seen); ls.q = 0; ls.score = 0; ls.missed = {}; ls.picked = null; goStep(4); }, 'lsNext');
+    nx.disabled = !ls.ok; foot.appendChild(nx);
+  } else examStep(L, main, foot);
+  var first = !lessonBox.firstChild, top = first ? 0 : lessonBox.querySelector('main').scrollTop;
+  lessonBox.textContent = ''; lessonBox.appendChild(el('div', { class: first ? 'pop enter' : 'pop', role: 'dialog', 'aria-modal': 'true' }, head, main, foot));
+  main.scrollTop = top;
+}
+function examStep(L, main, foot) {
+  if (ls.q >= ls.exam.length) return examResult(L, main, foot);
+  var q = ls.exam[ls.q];
+  main.appendChild(el('p', { class: 'muted' }, T('Question ', 'Soal ') + (ls.q + 1) + '/' + ls.exam.length + ' · ' + T('pass at 80%', 'lulus jika 80%')));
+  function mark(ok) { if (ok) ls.score++; else ls.missed[q.L + ':' + q.sec] = 1; prog.seen[q.key] = 1; saveProg(); }
+  if (q.fen) {
+    if (!ls.st) ls.st = { pos: C.Position.fromFen(q.fen), sel: -1, cls: {} };
+    main.appendChild(el('h3', null, ls.st.pos.turn ? T('Black to move. Find the move.', 'Giliran Hitam. Temukan langkahnya.') : T('White to move. Find the move.', 'Giliran Putih. Temukan langkahnya.')));
+    main.appendChild(playable(ls.st, ls.picked !== null ? null : function (m) {
+      var ok = ls.st.pos.san(m, ls.st.pos.legalMoves()).replace(/[+#]/g, '') === q.san.replace(/[+#]/g, '');
+      ls.st.cls = {}; ls.st.cls[m.from] = ls.st.cls[m.to] = ok ? 'good' : 'bad'; ls.picked = ok; mark(ok); drawLesson();
+    }, drawLesson));
+  } else {
+    main.appendChild(el('h3', null, q.tf ? T('True or false?', 'Benar atau salah?') : P(q.ask)));
+    if (q.tf) main.appendChild(el('p', { class: 'xcard' }, P(q.say)));
+    q.opts.forEach(function (o, k) {
+      var cls = 'opt' + (ls.picked === null ? '' : o === q.right ? ' good' : ls.pick === k ? ' bad' : '');
+      var b = btn(cls, P(o), function () { if (ls.picked !== null) return; ls.pick = k; ls.picked = o === q.right; mark(ls.picked); drawLesson(); }, 'opt' + k);
+      main.appendChild(b);
+    });
+  }
+  if (ls.picked !== null) main.appendChild(el('p', { class: ls.picked ? 'ok' : 'err' }, ls.picked ? T('Correct.', 'Benar.') : T('Wrong. ', 'Salah. ') + (q.fen ? P(q.why) : '')));
+  var nx = btn('primary grow', T('Continue', 'Lanjut'), function () { ls.q++; ls.st = null; ls.picked = null; drawLesson(); }, 'lsNext');
+  nx.disabled = ls.picked === null; foot.appendChild(nx);
+}
+function examResult(L, main, foot) {
+  var pct = Math.round(100 * ls.score / ls.exam.length), pass = pct >= 80;
+  var rec = statOf(ls.i);
+  if (!ls.graded) { ls.graded = true; rec.tries++; if (pass) { ls.got = starsFor(pct, rec.tries, rec.miss); ls.why = [rec.tries, rec.miss]; rec.stars = Math.max(rec.stars, ls.got); rec.tries = 0; rec.miss = 0; if (ls.i === prog.done) { hop = prog.done; prog.done++; } } saveProg(); }
+  main.appendChild(el('div', { class: 'hero' + (pass ? '' : ' fail'), id: 'result' }, el('strong', null, pct + '%'), pass ? starRow(ls.got) : null, el('h2', null, pass ? T('Passed!', 'Lulus!') : T('Not passed yet', 'Belum lulus')), el('p', null, pass ? '+50 XP · ' + T('attempts: ', 'percobaan: ') + ls.why[0] + ' · ' + T('practice mistakes: ', 'salah latihan: ') + ls.why[1] : T('You need 80%. The next try uses different questions.', 'Butuh 80%. Percobaan berikutnya memakai soal berbeda.'))));
+  if (!pass) {
+    main.appendChild(el('h3', null, T('Study these again', 'Pelajari lagi bagian ini')));
+    Object.keys(ls.missed).forEach(function (k) { var a = k.split(':'), x = COURSE[+a[0]]; main.appendChild(btn('wide', P(x.t) + ' · ' + P(x.s[Math.min(+a[1], x.s.length - 1)][0]), function () { var back = +a[0]; if (back === ls.i) { ls.step = 1; ls.sec = +a[1]; ls.st = null; drawLesson(); } else openLesson(back); })); });
+    foot.appendChild(btn('', T('Review lesson', 'Ulangi materi'), function () { ls.step = 1; ls.sec = 0; drawLesson(); }));
+    foot.appendChild(btn('primary grow', T('Try again', 'Coba lagi'), function () { ls.graded = false; ls.exam = makeExam(ls.i, prog.seen); ls.q = 0; ls.score = 0; ls.missed = {}; ls.picked = null; ls.st = null; drawLesson(); }, 'lsNext'));
+  } else {
+    if (prog.done >= COURSE.length) main.appendChild(el('p', { class: 'gold', id: 'allDone' }, T('Every lesson is complete. You can replay any of them.', 'Semua pelajaran selesai. Kamu bisa mengulang yang mana pun.')));
+    foot.appendChild(btn('primary grow', T('Back to the map', 'Kembali ke peta'), function () { closeLesson(); }, 'lsNext'));
+  }
+}
 
+// Pengenalan interaktif: tiap langkah dimainkan sendiri, lalu boleh mencoba bebas.
+function introStep(L, main, foot, goStep) {
+  var moves = L.d[1].split(' '), note = L.intro || [], done = !ls.free && ls.k >= moves.length;
+  if (!ls.st) ls.st = { pos: C.Position.fromFen(L.d[0]), sel: -1, cls: {} };
+  var want = !ls.free && !done ? sanMove(ls.st.pos, moves[ls.k]) : null;
+  var cls = Object.assign({}, ls.st.cls);
+  if (want) { cls[want.from] = (cls[want.from] || '') + ' pulse'; cls[want.to] = (cls[want.to] || '') + ' zone'; }
+  main.appendChild(el('p', { class: 'xcard' }, P(note[0] || '')));
+  main.appendChild(el('p', { class: 'task', id: 'introTask' }, ls.free ? T('Free practice: move any piece.', 'Coba bebas: gerakkan bidak mana pun.') : done ? T('Well done. You played every move.', 'Bagus. Semua langkah sudah kamu mainkan.') :
+    T('Move ' + (ls.k + 1) + '/' + moves.length + ': ' + sqName(want.from) + ' to ' + sqName(want.to), 'Langkah ' + (ls.k + 1) + '/' + moves.length + ': ' + sqName(want.from) + ' ke ' + sqName(want.to))));
+  var view = { pos: ls.st.pos, sel: ls.st.sel, cls: cls };
+  var bd = playable(view, done ? null : function (m) {
+    var st = ls.st;
+    if (want && st.pos.moveUci(m) !== st.pos.moveUci(want)) { sound('illegal'); ls.msg = T('Follow the glowing piece to the lit square.', 'Ikuti bidak yang berdenyut ke petak yang menyala.'); st.sel = -1; drawLesson(); return; }
+    sound(soundFor(st.pos, m, true)); st.pos.make(m); st.cls = {}; st.cls[m.from] = st.cls[m.to] = 'good'; st.sel = -1;
+    if (!ls.free) { ls.msg = P(note[ls.k + 1] || ''); ls.k++; }
+    drawLesson();
+  }, function () { ls.st.sel = view.sel; drawLesson(); });
+  main.appendChild(bd);
+  main.appendChild(el('p', { class: ls.msg ? 'ok' : 'muted', id: 'introMsg', role: 'status' }, ls.msg || T('Tap the piece, then the square.', 'Ketuk bidaknya, lalu petaknya.')));
+  if (done || ls.free) {
+    main.appendChild(btn('wide', ls.free ? T('↺ Reset the position', '↺ Ulangi posisi') : T('Try moving freely', 'Coba gerakkan bebas'), function () { ls.free = true; ls.st = null; ls.msg = ''; drawLesson(); }, 'introFree'));
+  }
+  foot.appendChild(btn('', T('Restart', 'Ulangi'), function () { ls.k = 0; ls.free = false; ls.st = null; ls.msg = ''; drawLesson(); }, 'introReset'));
+  var nx = btn('primary grow', T('Continue', 'Lanjut'), function () { prog.intro[ls.i] = 1; saveProg(); ls.free = false; goStep(1); }, 'lsNext');
+  nx.disabled = !(done || ls.free || prog.intro[ls.i] || ls.i < prog.done); foot.appendChild(nx);
+}
+
+  function mount(root, fn, v, draw) { hostRedraw = fn; view = v; var host = el('div', { class: 'px px-' + v }); root.appendChild(host); draw(host); }
+  window.PxKit = { el: el, btn: btn, board: board, sprite: sprite, toArr: toArr, sqName: sqName, T: T };
   window.Study = {
-    puzzle: renderPuzzle, learn: renderLearn, sanMove: sanMove, daily: daily, open: newPuzzle,
+    puzzle: function (root, fn) { mount(root, fn, 'puzzles', renderPuzzle); },
+    learn: function (root, fn) { mount(root, fn, 'learn', renderLearn); },
+    sanMove: sanMove,
+    daily: function () { var list = (window.PUZZLES || []).filter(function (p) { return p.theme === 'mate1'; }); if (!list.length) list = window.PUZZLES || []; return list.length ? list[Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000) % list.length] : null; },
+    open: function (p) { clearTimeout(newT); setPuzzle({ fen: p.fen, moves: p.moves, rating: p.rating }); },
     rating: function () { return stats().rating; },
-    xp: function () { return Object.keys(doneMap()).length * 20; },
+    xp: xp,
+    stars: function () { loadProg(); return starTotal(); },
+    percent: function () { return Math.round(100 * loadProg().done / COURSE.length); },
     current: function () { return pz; },
-    leave: function () { ls = null; clearTimeout(timer); if (pz && pz.state !== 'play') pz = null; }
+    lesson: function () { return ls; },
+    back: function () { return closeLesson(); },
+    leave: function () { closeLesson(true); clearTimeout(newT); if (pz && pz.state !== 'play') pz = null; }
   };
 })();

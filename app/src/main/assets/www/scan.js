@@ -110,14 +110,14 @@
       for (i = 0; i < n * n; i++) if (!sh.out[i]) inside.push(lum(d, i * 4));
       inside.sort(function (p, q) { return p - q; });
       var white = inside[inside.length >> 1] > 135;
-      var best = null, bs = -1;
+      var best = null, bs = -1, second = -1;
       tpls.forEach(function (t) {
         var inter = 0, uni = 0;
         for (var j = 0; j < T * T; j++) { var a = sh.s[j], b = t.sh.s[j]; if (a && b) inter++; if (a || b) uni++; }
         var s = inter / uni - 0.35 * (Math.abs(sh.w - t.sh.w) + Math.abs(sh.h - t.sh.h));
-        if (s > bs) { bs = s; best = t; }
+        if (s > bs) { if (best && best.type !== t.type) second = bs; bs = s; best = t; } else if (s > second && t.type !== best.type) second = s;
       });
-      out.push({ row: r, file: f, code: (white ? 'w' : 'b') + best.type, score: bs });
+      out.push({ row: r, file: f, code: (white ? 'w' : 'b') + best.type, score: bs, margin: bs - second, odd: inside.length < 250 });
     }
     return out;
   }
@@ -135,5 +135,29 @@
       return board;
     });
   }
-  window.BoardScan = { read: read, detect: detect };
+  // Latar petak yang tidak rata atau berbeda dari petak sewarna lain (pantulan, bayangan, jari) membuat hasilnya meragukan.
+  function suspicious(k) {
+    var d = k.getContext('2d').getImageData(0, 0, 512, 512).data, cells = [], groups = [[], []];
+    function diff(a, b) { return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]); }
+    function median(list) { return [0, 1, 2].map(function (c) { var v = list.map(function (p) { return p[c]; }).sort(function (a, b) { return a - b; }); return v[v.length >> 1]; }); }
+    for (var r = 0; r < 8; r++) for (var f = 0; f < 8; f++) {
+      var ring = [];
+      for (var t = 6; t < 58; t += 2) [[t, 5], [t, 58], [5, t], [58, t]].forEach(function (q) { var i = ((r * 64 + q[1]) * 512 + f * 64 + q[0]) * 4; ring.push([d[i], d[i + 1], d[i + 2]]); });
+      var bg = median(ring), off = ring.filter(function (p) { return diff(p, bg) > 45; }).length / ring.length;
+      cells.push({ sq: (7 - r) * 8 + f, par: (r + f) % 2, bg: bg, off: off }); groups[(r + f) % 2].push(bg);
+    }
+    var ref = groups.map(median);
+    return cells.filter(function (c) { return c.off > 0.12 || diff(c.bg, ref[c.par]) > 45; }).map(function (c) { return c.sq; });
+  }
+  // Papan sudah diluruskan: tidak perlu mencari kotaknya. Petak yang meragukan dilaporkan, tidak ditebak diam-diam.
+  function readFlat(cvs) {
+    return templates().then(function (t) {
+      var board = new Array(64).fill(null), unsure = {}, k = document.createElement('canvas'); k.width = k.height = 512; k.getContext('2d').drawImage(cvs, 0, 0, 512, 512);
+      classify(k, { x: 0, y: 0, s: 512 }, t).forEach(function (p) { var sq = (7 - p.row) * 8 + p.file; board[sq] = p.code; if (p.score < 0.78 || p.margin < 0.06 || p.odd) unsure[sq] = 1; });
+      suspicious(k).forEach(function (sq) { unsure[sq] = 1; });
+      ['wK', 'bK'].forEach(function (code) { if (board.filter(function (p) { return p === code; }).length > 1) board.forEach(function (p, sq) { if (p === code) unsure[sq] = 1; }); });
+      return { board: board, unsure: unsure };
+    });
+  }
+  window.BoardScan = { read: read, detect: detect, readFlat: readFlat };
 })();

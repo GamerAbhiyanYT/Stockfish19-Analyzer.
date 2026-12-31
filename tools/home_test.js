@@ -63,48 +63,98 @@ const SHOTS = process.env.UISHOT;
   const want = await page.textContent('#edFen');
   const png = await page.locator('#home .ed-board').screenshot();
   await page.click('#edClear'); await page.click('[data-seg=scan]');
-  await page.setInputFiles('#edFile', { name: 'board.png', mimeType: 'image/png', buffer: png });
-  await page.waitForFunction(() => /pieces read|could not/.test((document.querySelector('#scanInfo') || {}).textContent || ''), null, { timeout: 15000 }).catch(() => {});
-  const got = await page.textContent('#edFen');
-  ok(got.split(' ')[0] === want.split(' ')[0], 'pindai gambar membaca papan: ' + got);
-  await page.click('#edAnalyze'); await page.waitForTimeout(500);
-  ok((await page.evaluate(() => window.AX.currentFen())).split(' ')[0] === want.split(' ')[0], 'posisi editor dibuka di papan');
+  await page.setInputFiles('#file', { name: 'board.png', mimeType: 'image/png', buffer: png });
+  await page.waitForSelector('#h0');
+  // Geser keempat sudut tepat ke tepi papan, lalu luruskan dan pindai.
+  const cb = await page.locator('#home .crop canvas').first().boundingBox();
+  const corners = [[cb.x + 1, cb.y + 1], [cb.x + cb.width - 1, cb.y + 1], [cb.x + cb.width - 1, cb.y + cb.height - 1], [cb.x + 1, cb.y + cb.height - 1]];
+  for (let i = 0; i < 4; i++) {
+    const h = await page.locator('#h' + i).boundingBox();
+    await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2); await page.mouse.down(); await page.mouse.move(corners[i][0], corners[i][1], { steps: 6 }); await page.mouse.up();
+  }
+  await shot('crop');
+  await page.click('#straight'); await page.click('#scan'); await page.waitForSelector('#result', { timeout: 15000 });
+  const got = await page.textContent('#fenOut');
+  ok(got.split(' ')[0] === want.split(' ')[0], 'pindai gambar membaca papan: ' + got + ' (mau ' + want + ')');
+  await shot('result');
+  await page.click('#anFen'); await page.waitForTimeout(500);
+  ok((await page.evaluate(() => window.AX.currentFen())).split(' ')[0] === got.split(' ')[0], 'posisi hasil pindai dibuka di papan');
   ok(!(await page.evaluate(() => document.body.classList.contains('botgame'))), 'mode bot mati setelah papan baru');
 
   await page.click('#bHome'); await page.click('#hmReview');
   ok(!(await vis('#home')) && await vis('#board') && !(await vis('#hmPgn')), 'Game Review langsung ke papan');
-  await page.click('#bImport'); await page.fill('#hmPgn', '[White "A"]\n[Black "B"]\n\n1.f3 e5 2.g4 Qh4# 0-1'); await page.click('#impGo');
+  await page.click('#bImport');
+  ok(await vis('.sheet #hmPgn') && await vis('#board') && await page.isDisabled('#impGo'), 'lembar impor dari bawah, papan tetap terlihat');
+  await page.fill('#hmPgn', '1. e4 zz9'); await page.click('#impGo');
+  ok(await vis('#hmPgn') && (await page.textContent('#impErr')).length > 0, 'format salah: pesan muncul, lembar tetap terbuka');
+  ok(await page.evaluate(() => window.appBack()), 'tombol Back menutup lembar impor'); await page.waitForTimeout(400);
+  ok(!(await vis('#hmPgn')), 'lembar impor tertutup');
+  await page.click('#bImport'); await page.fill('#hmPgn', '[White "A"]\n[Black "B"]\n\n1.f3 e5 2.g4 Qh4# 0-1'); await shot('import'); await page.click('#impGo');
   await page.waitForFunction(() => window.AXHome.history().some(e => e.white === 'A' && e.accuracy), null, { timeout: 60000 }).then(() => ok(true, 'review tersimpan dengan akurasi'), () => ok(false, 'review tersimpan dengan akurasi'));
   await shot('review');
 
   await home(); await page.click('#hmPuzzles');
   await shot('puzzle');
-  const solve = async () => {
-    for (let i = 0; i < 6; i++) {
-      const u = await page.evaluate(() => { const z = window.Study.current(); return z.state === 'play' ? z.p.moves[z.step] : null; });
-      if (!u) break;
-      await page.click('#home [data-sq=' + u.slice(0, 2) + ']'); await page.click('#home [data-sq=' + u.slice(2, 4) + ']'); await page.waitForTimeout(800);
-    }
-    return page.textContent('#pzMsg');
-  };
-  ok((await solve()).includes('Solved'), 'teka-teki bisa diselesaikan');
-  await page.click('#pzNext'); await page.click('#pz-mate'); ok((await solve()).includes('Solved'), 'teka-teki skakmat');
-  if (await vis('#pz-brilliant')) { await page.click('#pz-brilliant'); ok((await solve()).includes('Solved'), 'teka-teki brilliant'); }
+  const cur = () => page.evaluate(() => { const z = window.Study.current(); return { s: z.state, left: z.left, fen: z.p && z.p.fen }; });
+  const tap = async u => { await page.click('#home [data-sq=' + u.slice(0, 2) + ']'); await page.click('#home [data-sq=' + u.slice(2, 4) + ']'); };
+  const move = right => page.evaluate(right => {
+    const z = window.Study.current(); if (z.state !== 'play') return null; if (right) return z.p.moves[z.step];
+    const m = z.pos.legalMoves().find(m => { const q = z.pos.clone(); q.make(m); return z.pos.moveUci(m) !== z.p.moves[z.step] && !(q.inCheck() && !q.legalMoves().length); });
+    return z.pos.moveUci(m);
+  }, right);
+  await page.waitForTimeout(300);
+  for (let i = 0; i < 6; i++) { const u = await move(true); if (!u) break; await tap(u); await page.waitForTimeout(900); }
+  ok((await cur()).s === 'right', 'puzzle bisa diselesaikan');
+  await shot('puzzle_right');
+  await page.click('#next'); await page.waitForTimeout(600);
+  const first = await cur();
+  for (let k = 1; k <= 3; k++) { await tap(await move(false)); await page.waitForTimeout(1200); if (k < 3) ok((await cur()).left === 3 - k && (await cur()).fen === first.fen, 'sisa kesempatan ' + (3 - k)); }
+  ok((await cur()).s === 'failed', 'kesempatan habis');
+  await page.waitForTimeout(2600);
+  ok((await cur()).fen !== first.fen && (await cur()).left === 3, 'ganti puzzle setelah kesempatan habis');
+  await page.click('#bulb1'); await page.click('#bulb2'); await page.click('#bulb3');
+  ok((await page.textContent('#hintText')).length > 0, 'tiga hint bisa dibuka');
+  ok(!(await page.textContent('#home')).match(/Mate in|Brilliant|Show answer/), 'jenis puzzle dan Show Answer tidak tampil');
 
-  await home(); await page.click('#hmLearn'); await shot('learn');
-  await page.click('#lesson-pawn');
-  for (let i = 0; i < 40 && await vis('#lsNext'); i++) {
-    if (await page.isDisabled('#lsNext')) {
-      const u = await page.evaluate(() => {
-        const L = window.LESSONS.find(l => l.id === 'pawn'), text = document.querySelector('.l-text').textContent;
-        const st = L.steps.find(s => s.text.includes(text)), p = window.Chess.Position.fromFen(st.fen);
-        (st.demo || '').split(' ').filter(Boolean).forEach(x => p.make(window.Study.sanMove(p, x)));
-        return p.moveUci(window.Study.sanMove(p, st.task));
-      });
-      await page.click('#home [data-sq=' + u.slice(0, 2) + ']'); await page.click('#home [data-sq=' + u.slice(2, 4) + ']');
+  await home(); await page.click('#hmLearn'); await page.waitForTimeout(400); await shot('learn');
+  await page.click('#node0');
+  ok(await vis('#introTask') && await page.isDisabled('#lsNext'), 'pengenalan wajib: Lanjut terkunci');
+  await shot('intro');
+  const playIntro = async () => {
+    for (let i = 0; i < 12 && await page.isDisabled('#lsNext'); i++) {
+      const m = await page.evaluate(() => { const l = window.Study.lesson(), L = window.COURSE[l.i]; return l.st.pos.moveUci(window.Study.sanMove(l.st.pos, L.d[1].split(' ')[l.k])); });
+      await page.click('.px-modal [data-sq=' + m.slice(0, 2) + ']'); await page.click('.px-modal [data-sq=' + m.slice(2, 4) + ']'); await page.waitForTimeout(80);
+    }
+  };
+  // Setiap pelajaran: semua langkah pengenalan harus bisa dimainkan.
+  let broken = [];
+  const total = await page.evaluate(() => window.COURSE.length);
+  await playIntro();
+  ok(!(await page.isDisabled('#lsNext')), 'pengenalan selesai setelah semua langkah dimainkan');
+  await page.click('#introFree'); ok((await page.textContent('#introTask')).includes('Free'), 'coba bebas');
+  await page.click('#lsNext');
+  for (let i = 0; i < 6 && !(await vis('#opt0')); i++) {
+    if (await vis('#lsPlay')) await page.click('#lsNext');
+    else if (await vis('#pracMsg')) {
+      if (await page.isDisabled('#lsNext')) { const m = await page.evaluate(() => { const l = window.Study.lesson(), pr = window.COURSE[l.i].p[l.prac], p = window.Chess.Position.fromFen(pr[0]); return p.moveUci(window.Study.sanMove(p, pr[1])); }); await page.click('.px-modal [data-sq=' + m.slice(0, 2) + ']'); await page.click('.px-modal [data-sq=' + m.slice(2, 4) + ']'); }
+      await page.click('#lsNext');
     } else await page.click('#lsNext');
   }
-  ok(await page.evaluate(() => !!window.AX.store.get('lessons', {}).pawn), 'pelajaran pion selesai');
+  for (let i = 0; i < 5; i++) {
+    const a = await page.evaluate(() => { const l = window.Study.lesson(), q = l.exam[l.q]; return q.fen ? { uci: (() => { const p = window.Chess.Position.fromFen(q.fen); return p.moveUci(window.Study.sanMove(p, q.san)); })() } : { i: q.opts.indexOf(q.right) }; });
+    if (a.uci) { await page.click('.px-modal [data-sq=' + a.uci.slice(0, 2) + ']'); await page.click('.px-modal [data-sq=' + a.uci.slice(2, 4) + ']'); } else await page.click('#opt' + a.i);
+    await page.click('#lsNext');
+  }
+  await page.waitForTimeout(300); await shot('passed');
+  ok(await page.evaluate(() => { const p = window.AX.store.get('path', null); return p.done === 1 && p.stat[0].stars === 3; }), 'pelajaran pertama lulus dengan 3 bintang');
+  ok(await page.evaluate(() => window.appBack()), 'tombol Back menutup pelajaran');
+  await page.evaluate(n => window.AX.store.set('path', { done: n - 1, seen: {}, stat: {}, intro: {} }), total);
+  for (let i = 0; i < total; i++) {
+    await home(); await page.click('#hmLearn'); await page.click('#node' + i);
+    if (await vis('#introTask')) { try { await playIntro(); } catch (e) { broken.push(i); } } else { await page.click('#lsClose'); await page.click('#node' + i); }
+    await page.evaluate(() => window.appBack());
+  }
+  ok(!broken.length, 'pengenalan semua pelajaran bisa dimainkan ' + broken.join(','));
 
   await home(); await page.click('#nav-profile'); await page.waitForTimeout(550);
   ok(await vis('#pName') && await vis('.p-accuracy') && await vis('.p-insights'), 'Profile menampilkan akurasi dan insight');
