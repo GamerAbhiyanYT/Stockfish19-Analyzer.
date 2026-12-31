@@ -24,6 +24,32 @@ function sprite(code) { var i = 'PNBRQK'.indexOf(code[1]); return el('i', { clas
 function codeOf(p) { return p ? (C.colorOf(p) === 0 ? 'w' : 'b') + 'PNBRQK'[[C.P, C.N, C.B, C.R, C.Q, C.K].indexOf(C.typeOf(p))] : null; }
 function sqName(s) { return 'abcdefgh'[s & 7] + ((s >> 3) + 1); }
 function toArr(fen) { var b = new Array(64).fill(null); fen.split(' ')[0].split('/').forEach(function (row, r) { var f = 0; row.split('').forEach(function (ch) { if (/\d/.test(ch)) f += +ch; else { b[(7 - r) * 8 + f] = (ch === ch.toUpperCase() ? 'w' : 'b') + ch.toUpperCase(); f++; } }); }); return b; }
+function dropGhost() { var g = document.querySelectorAll('.px-ghost'); for (var i = 0; i < g.length; i++) g[i].remove(); }
+// Bidak mengikuti jari. targets = petak tujuan sah (ditandai begitu bidak terangkat).
+function follow(bd, down, from, code, targets) {
+  var cell = bd.querySelector('[data-sq=' + sqName(from) + ']'), ghost = null, lastX = down.clientX;
+  function move(e) {
+    if (e.pointerId !== down.pointerId) return;
+    if (!ghost) {
+      if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) <= 8) return;
+      var w = cell.getBoundingClientRect().width;
+      dropGhost(); ghost = el('div', { class: 'px-ghost', style: 'width:' + w + 'px;height:' + w + 'px' }, sprite(code)); document.body.appendChild(ghost);
+      cell.classList.add('lifted', 'sel');
+      targets.forEach(function (t) { var c = bd.querySelector('[data-sq=' + sqName(t.sq) + ']'); c.classList.add('dot'); if (t.cap) c.classList.add('cap'); });
+    }
+    var tilt = Math.max(-9, Math.min(9, (e.clientX - lastX) * .9)); lastX = e.clientX;
+    ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px';
+    ghost.firstChild.style.transform = 'scale(1.27) rotate(' + tilt + 'deg)';
+  }
+  function end(e) {
+    if (e.pointerId !== down.pointerId) return;
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end);
+    if (!ghost) return;
+    dropGhost(); cell.classList.remove('lifted', 'sel');
+    bd.querySelectorAll('.dot').forEach(function (c) { c.classList.remove('dot', 'cap'); });
+  }
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+}
 // o: {cells:[64], flip, cls:{sq:'a b'}, onTap, coords}
 function board(o) {
   var bd = el('div', { class: 'board' });
@@ -31,7 +57,7 @@ function board(o) {
     var r = o.flip ? (i / 8 | 0) : 7 - (i / 8 | 0), f = o.flip ? 7 - i % 8 : i % 8, s = r * 8 + f;
     var cell = el('button', { type: 'button', class: 'xsq ' + ((r + f) % 2 ? '' : 'd ') + ((o.cls && o.cls[s]) || ''), 'data-sq': sqName(s), 'aria-label': sqName(s), tabindex: o.onTap ? 0 : -1 });
     if (o.onTap) cell.onclick = (function (s) { return function () { o.onTap(s); }; })(s);
-    if (o.onDrag) cell.addEventListener('pointerdown', (function (s) { return function (e) { if (e.pointerType === 'mouse' && e.button !== 0) return; o.onDrag('start', s, e); }; })(s));
+    if (o.onDrag) cell.addEventListener('pointerdown', (function (s) { return function (e) { if (e.pointerType === 'mouse' && e.button !== 0) return; var targets = o.onDrag('start', s, e); if (targets) follow(bd, e, s, o.cells[s], targets); }; })(s));
     if (o.coords !== false && i % 8 === 0) cell.appendChild(el('b', null, String(r + 1)));
     if (o.coords !== false && i >= 56) cell.appendChild(el('b', { class: 'file' }, 'abcdefgh'[f]));
     if (o.cells[s]) cell.appendChild(sprite(o.cells[s]));
@@ -62,6 +88,7 @@ function sanMove(pos, san) {
   return null;
 }
 // Papan yang bisa dimainkan: st = {pos, sel, cls, flip}
+var dropped = false;   // langkah hasil seret sudah "sampai", jadi tidak dianimasikan ulang
 function playable(st, onMove, redraw) {
   var legal = st.pos.legalMoves(), cls = Object.assign({}, st.cls), dragFrom = -1, suppressTap = false;
   function add(s, c) { cls[s] = (cls[s] || '') + ' ' + c; }
@@ -74,13 +101,14 @@ function playable(st, onMove, redraw) {
   return board({ cells: cellsOf(st.pos), flip: st.flip, cls: cls, arrow: st.arrow || null,
     onTap: onMove ? function (s) { if (suppressTap) { suppressTap = false; return; } choose(s); } : null,
     onDrag: onMove ? function (phase, s) {
-      if (phase === 'start') { var p = st.pos.board[s]; dragFrom = p && C.colorOf(p) === st.pos.turn ? s : -1; return; }
+      if (phase === 'start') { var p = st.pos.board[s]; dragFrom = p && C.colorOf(p) === st.pos.turn ? s : -1;
+        return dragFrom < 0 ? null : legal.filter(function (m) { return m.from === s; }).map(function (m) { return { sq: m.to, cap: !!st.pos.board[m.to] || ((m.from & 7) !== (m.to & 7) && codeOf(st.pos.board[m.from])[1] === 'P') }; }); }
       if (phase === 'cancel') { dragFrom = -1; return; }
       if (dragFrom < 0) return;
       var from = dragFrom; dragFrom = -1;
       if (from !== s) {
         var ms = legal.filter(function (m) { return m.from === from && m.to === s; });
-        if (ms.length) { suppressTap = true; st.sel = -1; onMove(ms.filter(function (m) { return m.promo === C.Q; })[0] || ms[0]); setTimeout(function(){ suppressTap = false; }, 80); }
+        if (ms.length) { suppressTap = true; st.sel = -1; dropped = true; onMove(ms.filter(function (m) { return m.promo === C.Q; })[0] || ms[0]); setTimeout(function(){ suppressTap = false; }, 80); dropped = false; }
         else { suppressTap = true; st.sel = from; choose(s); setTimeout(function(){ suppressTap = false; }, 80); }
       }
     } : null
@@ -100,6 +128,7 @@ function soundFor(pos, m, mine) {   // pos = posisi SEBELUM langkah m
   return mine ? 'move-self' : 'move-opponent';
 }
 function slide(root, from, to) {
+  if (dropped) { dropped = false; return; }
   if (matchMedia('(prefers-reduced-motion:reduce)').matches) return;
   var a = root.querySelector('[data-sq=' + sqName(from) + ']'), b = root.querySelector('[data-sq=' + sqName(to) + ']'), pc = b && b.querySelector('.xpc');
   if (!a || !pc || !pc.animate) return;
@@ -130,8 +159,11 @@ function slide(root, from, to) {
     var free = all.filter(function (p) { return !s.solved[p.fen] && (!rare || p.rare); });
     if (!free.length) free = all.filter(function (p) { return !s.solved[p.fen]; });
     if (!free.length) free = all.slice();
-    free.sort(function (a, b) { return Math.abs(a.rating - s.rating) - Math.abs(b.rating - s.rating); });
-    var near = free.slice(0, 6); keep('puzzleN', n + 1);
+    // acak luas di sekitar rating (minimal 40 soal), supaya tiap pemasangan mendapat urutan berbeda
+    function gap(p) { return Math.abs(p.rating - s.rating); }
+    free.sort(function (a, b) { return gap(a) - gap(b); });
+    var limit = Math.max(gap(free[Math.min(39, free.length - 1)]), 150);
+    var near = free.filter(function (p) { return gap(p) <= limit; }); keep('puzzleN', n + 1);
     return near[Math.floor(Math.random() * near.length)];
   }
   function setPuzzle(z) {
@@ -175,7 +207,9 @@ function answer(m) {
     return;
   }
   moveNow(z, m, true, 'good'); z.step++; z.hints = 0; z.hintMsg = '';
-  if (z.step >= z.p.moves.length) { z.state = 'right'; record(true); redraw(); setTimeout(function () { if (pz === z) sound('game-end'); }, 280); var w = document.querySelector('.boardwrap'); if (w) burst(w); return; }
+  if (z.step >= z.p.moves.length) { z.state = 'right'; record(true); redraw(); setTimeout(function () { if (pz === z) sound('game-end'); }, 280); var w = document.querySelector('.boardwrap'); if (w) burst(w);
+    setTimeout(function () { if (pz === z) newPuzzle(0); }, 1800);   // puzzle berikutnya otomatis
+    return; }
   z.state = 'wait'; redraw();
   setTimeout(function () { if (pz !== z) return; moveNow(z, z.pos.parseUci(z.p.moves[z.step]), false, 'last'); z.step++; z.state = 'play'; redraw(); }, 600);
 }
