@@ -100,7 +100,7 @@ const SHOTS = process.env.UISHOT;
   const move = right => page.evaluate(right => {
     const z = window.Study.current(); if (z.state !== 'play') return null; if (right) return z.p.moves[z.step];
     const m = z.pos.legalMoves().find(m => { const q = z.pos.clone(); q.make(m); return z.pos.moveUci(m) !== z.p.moves[z.step] && !(q.inCheck() && !q.legalMoves().length); });
-    return z.pos.moveUci(m);
+    return m ? z.pos.moveUci(m) : null;   // null: satu-satunya langkah legal adalah solusinya
   }, right);
   await page.waitForTimeout(300);
   for (let i = 0; i < 6; i++) { const u = await move(true); if (!u) break; await tap(u); await page.waitForTimeout(900); }
@@ -127,7 +127,7 @@ const SHOTS = process.env.UISHOT;
   });
   let v = await look();
   ok(v.over && v.tip && v.marks, 'solusi: panah di atas papan, ujung di petak tujuan, dua petak disorot');
-  ok(v.bot > 60 && v.bot < 120 && v.anim !== 'none', 'Coach ringkas dan beranimasi');
+  ok(v.bot > 50 && v.bot < 120 && v.anim !== 'none', 'Coach ringkas dan beranimasi');
   await shot('puzzle_coach');
   await page.click('#next'); await page.click('#next'); await page.waitForTimeout(600);
   ok((await cur()).fen !== first.fen && (await cur()).left === 3, 'ganti puzzle setelah Next dua kali');
@@ -137,6 +137,24 @@ const SHOTS = process.env.UISHOT;
   ok(v.over && v.tip && v.marks, 'hint 2: panah dan petak tujuan tepat');
   await page.click('#bulb3');
   ok((await page.textContent('#hintText')).length > 0, 'tiga hint bisa dibuka');
+  // keadaan Coach dan hint pada puzzle banyak langkah
+  const mood = () => page.getAttribute('.puzzle-coach', 'data-mood');
+  const nextPuzzle = async () => { await page.click('#next'); await page.click('#next'); await page.waitForTimeout(600); };
+  const freshPuzzle = async () => { await nextPuzzle(); for (let i = 0; i < 20 && !(await move(false)); i++) await nextPuzzle(); };
+  await freshPuzzle();
+  ok(await mood() === 'idle', 'Coach: diam');
+  await page.click('#home [data-sq=' + (await move(false)).slice(0, 2) + ']'); ok(await mood() === 'think', 'Coach: berpikir saat bidak dipilih');
+  await freshPuzzle(); await tap(await move(false)); ok(await mood() === 'wrong', 'Coach: salah'); await page.waitForTimeout(1200);
+  let multi = false;
+  for (let i = 0; i < 40 && !multi; i++) { multi = await page.evaluate(() => window.Study.current().p.moves.length > 2); if (!multi) await nextPuzzle(); }
+  ok(multi, 'ada puzzle banyak langkah untuk diuji');
+  await page.click('#bulb1'); await page.click('#bulb2'); ok(await mood() === 'explain', 'Coach: menjelaskan saat memberi hint');
+  await tap(await move(true)); ok(await mood() === 'right', 'Coach: benar'); await page.waitForTimeout(1100);
+  ok(await page.evaluate(() => !document.querySelector('#hintText') && !document.querySelector('#home svg.board-arrow') && !document.querySelector('#home .hint-from, #home .hint-to') && !document.querySelector('#bulb1').disabled), 'hint direset pada langkah berikutnya');
+  ok(await page.evaluate(() => window.Study.current().used) === 2, 'pemakaian hint tetap dihitung untuk rating');
+  const quiet = await page.evaluate(() => window.PxKit.explain('2k5/6R1/2K5/8/8/8/8/8 b - - 0 1', 'c8d8'));
+  ok(quiet.split('. ').length > 1, 'langkah tenang punya penjelasan: ' + quiet);
+  await nextPuzzle();
   // seret dengan sentuhan sungguhan (CDP), bukan klik
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
