@@ -178,6 +178,8 @@
  "Copy FEN": "Salin FEN",
  "The engine is still loading": "Mesin masih dimuat",
  "Find the move.": "Temukan langkahnya.",
+    "White is at the bottom": "Putih ada di bawah",
+    "Black is at the bottom": "Hitam ada di bawah",
 "This position cannot be opened": "Posisi ini tidak bisa dibuka",
 "This saved game cannot be opened": "Permainan tersimpan ini tidak bisa dibuka",
  "Analyze this game": "Analisis permainan ini",

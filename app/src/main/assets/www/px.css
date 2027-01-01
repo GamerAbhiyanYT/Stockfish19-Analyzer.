@@ -102,10 +102,10 @@
 .px:not(#_) .steps i{flex:1;height:6px;border-radius:9px;background:var(--panel2)}
 .px:not(#_) .steps i.on{background:linear-gradient(90deg,var(--mint),var(--cyan))}
 .px:not(#_) .crop{position:relative;margin:0 10px;touch-action:none;border-radius:16px;overflow:visible}
-.px:not(#_) .crop canvas{width:100%;display:block;border-radius:16px}
+.px:not(#_) .crop>canvas:not(.loupe){width:100%;display:block;border-radius:16px}
 .px:not(#_) .handle{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;border:0;background:radial-gradient(circle,var(--lime) 0 7px,rgba(198,255,77,.28) 8px 100%);touch-action:none}
 .px:not(#_) .handle:active{transform:none}
-.px:not(#_) .loupe{position:absolute;top:8px;width:120px;height:120px;border-radius:50%;border:3px solid var(--cyan);background:var(--bg);pointer-events:none;z-index:3;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.px:not(#_) .loupe{position:absolute;display:block;top:0;left:0;width:120px;height:120px;border-radius:50%;border:3px solid var(--cyan);background:var(--bg);pointer-events:none;z-index:3;box-shadow:0 8px 24px rgba(0,0,0,.5)}
 .px:not(#_) input[type=range]{width:100%;accent-color:var(--mint);min-height:44px}
 .px:not(#_) .pair{display:grid;grid-template-columns:1.55fr 1fr;gap:8px;align-items:start}
 .px:not(#_) .pair canvas{width:100%;border-radius:10px;display:block;border:2px solid var(--line)}
@@ -227,3 +227,9 @@
 .px:not(#_) .xsq.lifted i.xpc{opacity:.25}
 .px-ghost{position:fixed;z-index:80;pointer-events:none;transform:translate(-50%,-50%)}
 .px-ghost i.xpc{position:absolute;inset:6%;background-size:600% 200%;background-repeat:no-repeat;transform:scale(1.27);filter:brightness(1.12) drop-shadow(0 5px 4px rgba(0,0,0,.35))}
+/* FEN Maker: tombol balik papan dan koreksi petak */
+.px:not(#_) .flip{flex:0 0 48px;width:48px;height:48px;min-height:48px;padding:0;font-size:24px;border-radius:14px}
+.px:not(#_) .orient{align-items:center}
+.px:not(#_) .square-zoom{width:72px;height:72px;flex:none;border-radius:12px;border:2px solid var(--gold)}
+.px:not(#_) .sheet.pick{touch-action:none;max-height:92%}
+.px:not(#_) .loupe[hidden]{display:none}
