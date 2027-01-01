@@ -52,6 +52,14 @@ const SHOTS = process.env.UISHOT;
   await page.click('[data-piece=wK]'); await page.click('#home [data-sq=e1]'); await page.click('[data-piece=bK]'); await page.click('#home [data-sq=e8]');
   await page.click('[data-piece=wR]'); await page.click('#home [data-sq=h1]');
   ok(await page.textContent('#edFen') === '4k3/8/8/8/8/8/8/4K2R w K - 0 1', 'FEN benar dengan hak rokade');
+  { const at = async q => { const r = await page.locator('.ed-sq[data-sq=' + q + ']').boundingBox(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+    const drag = async (from, to) => { const a = await at(from), z = typeof to === 'string' ? await at(to) : to; await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(z.x, z.y, { steps: 6 }); await page.mouse.up(); };
+    await drag('h1', 'h4');
+    ok(await page.textContent('#edFen') === '4k3/8/8/8/7R/8/8/4K3 w - - 0 1', 'FEN Maker: bidak bisa diseret');
+    await drag('h4', { x: 5, y: 5 });
+    ok(await page.textContent('#edFen') === '4k3/8/8/8/8/8/8/4K3 w - - 0 1', 'FEN Maker: seret keluar papan menghapus');
+    await page.click('.ed-pick[data-piece=wR]'); await page.click('.ed-sq[data-sq=h1]');
+    ok(await page.textContent('#edFen') === '4k3/8/8/8/8/8/8/4K2R w K - 0 1', 'FEN Maker: ketuk tetap bekerja'); }
   await shot('editor');
 
   // Pindai gambar: screenshot papan latihan dengan posisi yang diketahui, lalu baca kembali.
@@ -110,6 +118,8 @@ const SHOTS = process.env.UISHOT;
   for (let i = 0; i < 6; i++) { const u = await move(true); if (!u) break; await tap(u); await page.waitForTimeout(900); }
   ok((await cur()).s === 'right', 'puzzle bisa diselesaikan');
   await shot('puzzle_right');
+  await page.click('#next'); await page.waitForTimeout(600);   // sesudah berhasil: sekali ketuk
+  ok((await cur()).s === 'play', 'Next sekali ketuk memuat puzzle baru');
   await page.click('#next');
   ok((await page.textContent('#next')).match(/Sure\?|Yakin\?/) && await page.evaluate(() => getComputedStyle(document.querySelector('#next')).backgroundColor) === 'rgb(217, 58, 58)', 'Next pertama: Yakin? berwarna merah');
   await page.click('#next'); await page.waitForTimeout(600);
@@ -149,9 +159,10 @@ const SHOTS = process.env.UISHOT;
   ok(await mood() === 'idle', 'Coach: diam');
   await page.click('#home [data-sq=' + (await move(false)).slice(0, 2) + ']'); ok(await mood() === 'think', 'Coach: berpikir saat bidak dipilih');
   await freshPuzzle(); await tap(await move(false)); ok(await mood() === 'wrong', 'Coach: salah'); await page.waitForTimeout(1200);
-  let multi = false;
-  for (let i = 0; i < 40 && !multi; i++) { multi = await page.evaluate(() => window.Study.current().p.moves.length > 2); if (!multi) await nextPuzzle(); }
-  ok(multi, 'ada puzzle banyak langkah untuk diuji');
+  // puzzle banyak langkah yang ditentukan (pengorbanan menteri), supaya tes tidak bergantung pada acakan
+  await page.evaluate(() => window.Study.open({ fen: 'rn1qkbnr/ppp2p1p/3p2p1/4p3/2B1P1b1/2N2N2/PPPP1PPP/R1BQK2R w KQkq - 0 5', moves: 'f3e5 g4d1 c4f7 e8e7 c3d5'.split(' '), rating: 1000 }));
+  await home(); await page.click('#hmPuzzles'); await page.waitForTimeout(600);
+  ok(await page.evaluate(() => window.Study.current().p.moves.length === 5), 'puzzle banyak langkah dibuka');
   await page.click('#bulb1'); await page.click('#bulb2'); ok(await mood() === 'explain', 'Coach: menjelaskan saat memberi hint');
   await tap(await move(true)); ok(await mood() === 'right', 'Coach: benar'); await page.waitForTimeout(1100);
   ok(await page.evaluate(() => !document.querySelector('#hintText') && !document.querySelector('#home svg.board-arrow') && !document.querySelector('#home .hint-from, #home .hint-to') && !document.querySelector('#bulb1').disabled), 'hint direset pada langkah berikutnya');
@@ -172,8 +183,27 @@ const SHOTS = process.env.UISHOT;
   const solvedFen = (await cur()).fen;
   for (let i = 0; i < 6 && (await move(true)); i++) { await tap(await move(true)); await page.waitForTimeout(800); }
   ok((await cur()).s === 'right' && (await cur()).fen === solvedFen, 'puzzle terpecahkan');
-  await page.waitForTimeout(1800);
-  ok((await cur()).s === 'play' && (await cur()).fen !== solvedFen, 'pindah otomatis ke puzzle berikutnya');
+  ok((await page.textContent('#solvedText')).length > 40 && /\([45]\)/.test(await page.textContent('#next')), 'penjelasan dan hitung mundur setelah berhasil');
+  await page.waitForTimeout(2500);
+  ok((await cur()).s === 'right', 'belum pindah sebelum 5 detik');
+  await page.waitForTimeout(2600);
+  ok((await cur()).s === 'play' && (await cur()).fen !== solvedFen, 'pindah otomatis setelah 5 detik');
+  // Next sekali ketuk sesudah berhasil; ketuk meluncur, seret tidak diluncurkan ulang
+  const sliding = sq => page.evaluate(sq => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(document.querySelector('#home [data-sq=' + sq + '] .xpc').getAnimations().length)))), sq);
+  await freshPuzzle();
+  let mv = await move(true); await tap(mv);
+  ok(await sliding(mv.slice(2, 4)) === 1, 'ketuk: bidak meluncur ke petak tujuan');
+  for (let i = 0; i < 6; i++) { await page.waitForTimeout(800); if (!(await move(true))) break; await tap(await move(true)); }
+  const done = (await cur()).fen; await page.click('#next'); await page.waitForTimeout(600);
+  ok((await cur()).fen !== done && (await cur()).s === 'play', 'Next sekali ketuk setelah berhasil');
+  await freshPuzzle();
+  mv = await move(true);
+  await page.locator('#home .boardwrap').scrollIntoViewIfNeeded();
+  const box = async q => { const r = await page.locator('#home [data-sq=' + q + ']').boundingBox(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  const s0 = await box(mv.slice(0, 2)), s1 = await box(mv.slice(2, 4));
+  await page.mouse.move(s0.x, s0.y); await page.mouse.down(); await page.mouse.move(s1.x, s1.y, { steps: 8 }); await page.mouse.up();
+  ok(await sliding(mv.slice(2, 4)) === 0, 'seret: tidak diluncurkan ulang');
+  await page.waitForTimeout(1200);
   await freshPuzzle();
   // seret dengan sentuhan sungguhan (CDP), bukan klik
   const cdp = await page.context().newCDPSession(page);

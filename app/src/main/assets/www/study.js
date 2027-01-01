@@ -128,7 +128,6 @@ function soundFor(pos, m, mine) {   // pos = posisi SEBELUM langkah m
   return mine ? 'move-self' : 'move-opponent';
 }
 function slide(root, from, to) {
-  if (dropped) { dropped = false; return; }
   if (matchMedia('(prefers-reduced-motion:reduce)').matches) return;
   var a = root.querySelector('[data-sq=' + sqName(from) + ']'), b = root.querySelector('[data-sq=' + sqName(to) + ']'), pc = b && b.querySelector('.xpc');
   if (!a || !pc || !pc.animate) return;
@@ -184,6 +183,27 @@ function slide(root, from, to) {
     }
     s.list.push({ r: s.rating, ok: ok ? 1 : 0, h: pz.used }); s.list = s.list.slice(-20); keep('puzzle', s); pz.delta = s.rating - before;
   }
+var NEXT_AFTER = 5000;
+function secondsLeft(z) { return Math.max(1, Math.ceil((z.deadline - Date.now()) / 1000)); }
+function countdown(z) {   // hanya mengubah angka di tombol, supaya Coach tidak digambar ulang
+  var t = setInterval(function () {
+    if (pz !== z) { clearInterval(t); return; }
+    if (Date.now() >= z.deadline) { clearInterval(t); newPuzzle(0); return; }
+    var n = document.getElementById('nextCount'); if (n) n.textContent = ' (' + secondsLeft(z) + ')';
+  }, 200);
+}
+// Penjelasan sesudah berhasil: langkah kunci, lalu seluruh garis bila lebih dari satu langkah.
+function solvedText(p) {
+  var pos = C.Position.fromFen(p.fen), first = pos.parseUci(p.moves[0]);
+  var text = T('Well done! ', 'Hebat! ') + coachExplanation(pos, first, p.moves);
+  if (p.moves.length > 1) {
+    var q = pos.clone(), line = [];
+    p.moves.forEach(function (u) { var m = q.parseUci(u); if (!m) return; line.push(q.san(m, q.legalMoves())); q.make(m); });
+    text += ' ' + T('Full line: ', 'Garis lengkap: ') + line.join(' ') + '.';
+    if (q.inCheck() && !q.legalMoves().length) text += ' ' + T('It ends in checkmate.', 'Berakhir dengan skakmat.');
+  }
+  return text;
+}
 function moveNow(z, m, mine, cls) {   // jalankan langkah dengan suara dan data animasi
   sound(soundFor(z.pos, m, mine)); z.pos.make(m); z.anim = m; z.cls = {}; z.cls[m.from] = z.cls[m.to] = cls;
 }
@@ -207,8 +227,8 @@ function answer(m) {
     return;
   }
   moveNow(z, m, true, 'good'); z.step++; z.hints = 0; z.hintMsg = '';
-  if (z.step >= z.p.moves.length) { z.state = 'right'; record(true); redraw(); setTimeout(function () { if (pz === z) sound('game-end'); }, 280); var w = document.querySelector('.boardwrap'); if (w) burst(w);
-    setTimeout(function () { if (pz === z) newPuzzle(0); }, 1800);   // puzzle berikutnya otomatis
+  if (z.step >= z.p.moves.length) { z.state = 'right'; z.solvedText = solvedText(z.p); z.deadline = Date.now() + NEXT_AFTER; z.nextConfirm = false; record(true); redraw(); setTimeout(function () { if (pz === z) sound('game-end'); }, 280); var w = document.querySelector('.boardwrap'); if (w) burst(w);
+    countdown(z);
     return; }
   z.state = 'wait'; redraw();
   setTimeout(function () { if (pz !== z) return; moveNow(z, z.pos.parseUci(z.p.moves[z.step]), false, 'last'); z.step++; z.state = 'play'; redraw(); }, 600);
@@ -302,7 +322,7 @@ function coachCard(message, mood, id) {
 // Lima keadaan Coach: diam, berpikir, benar, salah, menjelaskan.
 function coachSays(black) {
   if (pz.state === 'coach') return coachCard(pz.coachText, 'explain');
-  if (pz.state === 'right') return coachCard(T('Well done, that is the solution.', 'Hebat, itu solusinya.'), 'right');
+  if (pz.state === 'right') return coachCard(pz.solvedText, 'right', 'solvedText');
   if (pz.state === 'wrong') return coachCard(pz.left ? T('Not that one. Chances left: ' + pz.left + '.', 'Bukan itu. Sisa kesempatan: ' + pz.left + '.') : T('Let me show you.', 'Saya tunjukkan, ya.'), 'wrong');
   if (pz.state === 'wait') return coachCard(T('Correct. Watch the reply.', 'Benar. Perhatikan balasannya.'), 'right');
   if (pz.hints) return coachCard('💡 ' + pz.hintMsg, 'explain', 'hintText');
@@ -329,14 +349,15 @@ function renderPuzzle(main) {
     var bd = playable(st, pz.state === 'play' ? function (m) { pz.sel = -1; answer(m); } : null, function () { pz.sel = st.sel; redraw(); });
     if (pz.shake) { bd.classList.add('shake'); pz.shake = false; }
     main.appendChild(bd);
-    if (pz.anim) { var an = pz.anim, moved = codeOf((pz.show || pz.pos).board[an.to]); pz.anim = null; requestAnimationFrame(function () { slide(bd, an.from, an.to); if (moved && moved[1] === 'K' && Math.abs(an.to - an.from) === 2) { var k = an.to > an.from; slide(bd, an.from + (k ? 3 : -4), an.from + (k ? 1 : -1)); } }); }
+    var byDrag = dropped; dropped = false;   // hasil seret sudah sampai: jangan diluncurkan lagi
+    if (pz.anim) { var an = pz.anim, moved = codeOf((pz.show || pz.pos).board[an.to]); pz.anim = null; requestAnimationFrame(function () { if (!byDrag) slide(bd, an.from, an.to); if (moved && moved[1] === 'K' && Math.abs(an.to - an.from) === 2) { var k = an.to > an.from; slide(bd, an.from + (k ? 3 : -4), an.from + (k ? 1 : -1)); } }); }
     main.appendChild(coachSays(black));
   }
   var bulbs = el('div', { class: 'hints' }, [1, 2, 3].map(function (i) {
     var used = pz.hints >= i, b = btn(used ? 'used' : '', el('span', { html: '<svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.700c.700.600 1 1.300 1 2.300h6c0-1 .300-1.700 1-2.300A7 7 0 0 0 12 2zM9 19h6v1.500H9zM10 21.500h4V23h-4z"/></svg>' }), function () { if (pz.state !== 'play' || pz.hints !== i - 1) return; pz.hints = i; pz.used = Math.max(pz.used, i); pz.hintMsg = hintText(i); redraw(); }, 'bulb' + i);
     b.setAttribute('aria-label', T('Hint ', 'Petunjuk ') + i); b.disabled = pz.state !== 'play' || pz.hints < i - 1; return b;
   }));
-  var next = btn(pz.nextConfirm ? 'primary next next-confirm' : 'primary next', [pz.nextConfirm ? T('Sure?', 'Yakin?') : T('Next', 'Lanjut'), el('span', null, pz.nextConfirm ? '✓' : '→')], function () { if (!pz.nextConfirm) { pz.nextConfirm = true; redraw(); return; } if (pz.state === 'play' || pz.state === 'wait') record(false); newPuzzle(); }, 'next');
+  var next = btn(pz.nextConfirm ? 'primary next next-confirm' : 'primary next', [pz.nextConfirm ? T('Sure?', 'Yakin?') : T('Next', 'Lanjut'), pz.state === 'right' ? el('b', { id: 'nextCount' }, ' (' + secondsLeft(pz) + ')') : null, el('span', null, pz.nextConfirm ? '✓' : '→')], function () { if (pz.state === 'right') { newPuzzle(); return; } if (!pz.nextConfirm) { pz.nextConfirm = true; redraw(); return; } if (pz.state === 'play' || pz.state === 'wait') record(false); newPuzzle(); }, 'next');
   next.disabled = pz.state === 'loading' || pz.state === 'wrong' || pz.state === 'wait';
   main.appendChild(el('div', { class: 'under' }, bulbs, next));
   main.appendChild(perfCard());
