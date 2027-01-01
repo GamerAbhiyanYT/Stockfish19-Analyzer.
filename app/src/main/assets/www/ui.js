@@ -606,18 +606,21 @@
         var c = btn('ed-sq ' + ((sq + (sq >> 3)) % 2 ? 'l' : 'd'), undefined, function () { if (Date.now() < edSkip) return; ed.board[sq] = ed.pick === 'x' || ed.board[sq] === ed.pick ? null : ed.pick; render(); });
         c.dataset.sq = 'abcdefgh'[sq & 7] + ((sq >> 3) + 1);
         if (ed.board[sq]) c.appendChild(pieceEl(ed.board[sq]));
+        if (i % 8 === 0) c.appendChild(el('b', 'ed-rank', String((sq >> 3) + 1)));
+        if (i >= 56) c.appendChild(el('b', 'ed-file', 'abcdefgh'[sq & 7]));
         c.addEventListener('pointerdown', function (e) { edDrag(e, bd, c, sq); });
         bd.appendChild(c);
       })(r * 8 + f);
     }
     root.appendChild(bd);
+    var bottom = el('p', 'ed-orient', tr(ed.flip ? 'Black is at the bottom' : 'White is at the bottom')); bottom.id = 'edOrient'; root.appendChild(bottom);
     var pal = el('div', 'e-pal');
     ['w', 'b'].forEach(function (col) {
       'KQRBNP'.split('').forEach(function (t) {
         var code = col + t, b = btn('ed-pick' + (ed.pick === code ? ' on' : ''), undefined, function () { ed.pick = code; render(); });
         b.dataset.piece = code; b.appendChild(pieceEl(code)); pal.appendChild(b);
       });
-      var tool = col === 'w' ? btn('ed-pick' + (ed.pick === 'x' ? ' on' : ''), '⌫', function () { ed.pick = 'x'; render(); }) : btn('ed-pick', '⟲', function () { ed.flip = !ed.flip; render(); });
+      var tool = col === 'w' ? btn('ed-pick' + (ed.pick === 'x' ? ' on' : ''), '⌫', function () { ed.pick = 'x'; render(); }) : btn('ed-pick ed-flip', '⟲', function () { ed.flip = !ed.flip; render(); });
       pal.appendChild(tool);
     });
     root.appendChild(pal);

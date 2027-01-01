@@ -62,6 +62,7 @@ function warp(source, pts, size) { // ambil segi empat pts dari source menjadi p
   }
   g.putImageData(d, 0, 0); return out;
 }
+function bottomLabel(black) { return black ? T('Black is at the bottom', 'Hitam ada di bawah') : T('White is at the bottom', 'Putih ada di bawah'); }
 function useImage(canvas, pts) { fm.img = canvas; fm.pts = pts || [[.12, .12], [.88, .12], [.88, .88], [.12, .88]].map(function (p) { return [p[0] * canvas.width, p[1] * canvas.height]; }); fm.angle = 0; fm.step = 2; fm.err = ''; render(); }
 function rotated() { var s = fm.img, c = cv(s.width, s.height), g = c.getContext('2d'); g.fillStyle = '#07170f'; g.fillRect(0, 0, c.width, c.height); g.translate(c.width / 2, c.height / 2); g.rotate(fm.angle * Math.PI / 180); g.drawImage(s, -c.width / 2, -c.height / 2); return c; }
 function renderScan(main) {
@@ -99,28 +100,42 @@ function resultStep(main) {
   // fm.result memakai sudut pandang gambar (indeks 0 = kiri bawah gambar).
   var real = fm.flip ? fm.result.slice().reverse() : fm.result, unsure = {};
   Object.keys(fm.unsure).forEach(function (k) { unsure[fm.flip ? 63 - +k : +k] = 'unsure'; });
-  var bd = board({ cells: real, cls: unsure, coords: false, onTap: function (s) { pickPiece(s); } });
+  var bd = board({ cells: real, flip: fm.flip, cls: unsure, onTap: function (s) { pickPiece(s); } });
   bd.id = 'result';
   var crop = cv(192, 192); crop.getContext('2d').drawImage(fm.flat, 0, 0, 192, 192);
   main.appendChild(el('div', { class: 'pair' }, bd, el('div', null, crop, el('p', { class: 'muted' }, T('Your crop', 'Potongan asli')))));
   var n = Object.keys(fm.unsure).length;
   main.appendChild(el('p', { class: n ? 'gold' : 'ok', id: 'unsure' }, n ? T(n + ' square(s) marked yellow need checking. Tap to fix.', n + ' petak kuning perlu diperiksa. Ketuk untuk memperbaiki.') : T('No doubtful squares. Tap any square to change it.', 'Tidak ada petak ragu. Ketuk petak untuk mengubah.')));
-  main.appendChild(el('p', { class: 'muted' }, T('Side at the bottom of the image', 'Sisi di bawah gambar')));
-  main.appendChild(seg('side', [['w', T('White', 'Putih')], ['b', T('Black', 'Hitam')]], fm.flip ? 'b' : 'w', function (v) { fm.flip = v === 'b'; render(); }));
+  var turnBoard = btn('flip', '⟲', function () { fm.flip = !fm.flip; render(); }, 'flipBoard');
+  turnBoard.setAttribute('aria-label', T('Flip board', 'Balik papan'));
+  main.appendChild(el('div', { class: 'row orient' }, turnBoard, el('span', { id: 'orient' }, bottomLabel(fm.flip))));
   main.appendChild(seg('turn', [['w', T('White to move', 'Giliran Putih')], ['b', T('Black to move', 'Giliran Hitam')]], fm.sturn, function (v) { fm.sturn = v; render(); }));
   footer(main, real, fm.sturn);
   main.appendChild(btn('wide', T('Scan another image', 'Scan gambar lain'), function () { fm.step = 1; render(); }));
 }
+// Petak ragu berikutnya, urut seperti terlihat di papan (kiri atas ke kanan bawah).
+function nextUnsure() {
+  for (var row = 7; row >= 0; row--) for (var col = 0; col < 8; col++) { var raw = row * 8 + col; if (fm.unsure[raw]) return fm.flip ? 63 - raw : raw; }
+  return -1;
+}
 function pickPiece(s) {
   openSheet(function (body) {
-    var raw = fm.flip ? 63 - s : s;
-    function set(c) { fm.result[raw] = c; delete fm.unsure[raw]; closeSheet(); render(); }
-    body.appendChild(el('h2', null, sqName(s) + ' · ' + pieceName(fm.result[raw])));
+    var raw = fm.flip ? 63 - s : s, doubtful = !!fm.unsure[raw], left = Object.keys(fm.unsure).length;
+    function set(c) {
+      fm.result[raw] = c; delete fm.unsure[raw]; render();
+      var next = doubtful ? nextUnsure() : -1;
+      if (next >= 0) pickPiece(next); else closeSheet();
+    }
+    var zoom = cv(96, 96); zoom.className = 'square-zoom';   // potongan petak ini dari gambar asli
+    zoom.getContext('2d').drawImage(fm.flat, (raw & 7) * 64, (7 - (raw >> 3)) * 64, 64, 64, 0, 0, 96, 96);
+    body.appendChild(el('div', { class: 'row' }, zoom, el('div', { class: 'grow' }, el('h2', { id: 'pickTitle' }, sqName(s) + ' · ' + pieceName(fm.result[raw])),
+      el('p', { class: 'muted' }, doubtful ? T(left + ' doubtful square(s) left', 'Sisa ' + left + ' petak ragu') : T('Choose the right piece', 'Pilih bidak yang benar')))));
     var pal = el('div', { class: 'palette' });
     ['w', 'b'].forEach(function (col) { 'KQRBNP'.split('').forEach(function (t) { var c = col + t, b = btn(fm.result[raw] === c ? 'on' : '', sprite(c), function () { set(c); }, 'set-' + c); b.setAttribute('aria-label', pieceName(c)); pal.appendChild(b); }); pal.appendChild(el('span')); });
     body.appendChild(pal);
-    body.appendChild(btn('wide', T('Empty square', 'Petak kosong'), function () { set(null); }, 'set-empty'));
-  });
+    body.appendChild(el('div', { class: 'row' }, btn('grow', T('Empty square', 'Petak kosong'), function () { set(null); }, 'set-empty'),
+      doubtful ? btn('primary grow', T('Already right', 'Sudah benar'), function () { set(fm.result[raw]); }, 'set-keep') : null));
+  }, null, true);
 }
 function cropStep(main) {
   var src = rotated(), view = cv(src.width, src.height), box = el('div', { class: 'crop' }, view), loupe = cv(240, 240), handles = [];
@@ -137,7 +152,11 @@ function cropStep(main) {
     var p = fm.pts[i], g = loupe.getContext('2d'), r = src.width / 14;
     g.fillStyle = '#07170f'; g.fillRect(0, 0, 240, 240); g.drawImage(src, p[0] - r, p[1] - r, 2 * r, 2 * r, 0, 0, 240, 240);
     g.strokeStyle = '#c6ff4d'; g.lineWidth = 3; g.beginPath(); g.moveTo(120, 80); g.lineTo(120, 160); g.moveTo(80, 120); g.lineTo(160, 120); g.stroke();
-    loupe.style.left = p[0] < src.width / 2 ? '' : '8px'; loupe.style.right = p[0] < src.width / 2 ? '8px' : ''; loupe.hidden = false;
+    loupe.hidden = false;
+    // di atas jari; bila mepet tepi atas, di bawahnya. Selalu di dalam lebar gambar.
+    var bw = view.clientWidth, x = p[0] / src.width * bw, y = p[1] / src.height * view.clientHeight, size = loupe.offsetWidth;
+    loupe.style.left = Math.max(0, Math.min(bw - size, x - size / 2)) + 'px';
+    loupe.style.top = (y - size - 36 >= -40 ? y - size - 36 : y + 44) + 'px';
   }
   var names = [T('Top left corner', 'Sudut kiri atas'), T('Top right corner', 'Sudut kanan atas'), T('Bottom right corner', 'Sudut kanan bawah'), T('Bottom left corner', 'Sudut kiri bawah')];
   names.forEach(function (name, i) {
@@ -158,7 +177,7 @@ function cropStep(main) {
   draw();
 }
 var sheetState = null;
-function openSheet(build, onClose) {
+function openSheet(build, onClose, pull) {
   closeSheet(true);
   var body = el('div', { class: 'sheet-body' }), grip = el('div', { class: 'grip', 'aria-hidden': 'true' }),
     box = el('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true' }, grip, body), scrim = el('div', { class: 'px px-scrim scrim' }, box), y0 = null;
@@ -166,9 +185,30 @@ function openSheet(build, onClose) {
   grip.onpointerdown = function (e) { y0 = e.clientY; box.style.transition = 'none'; try { grip.setPointerCapture(e.pointerId); } catch (x) {} };
   grip.onpointermove = function (e) { if (y0 !== null) box.style.transform = 'translateY(' + Math.max(0, e.clientY - y0) + 'px)'; };
   grip.onpointerup = grip.onpointercancel = function (e) { if (y0 === null) return; var d = e.clientY - y0; y0 = null; box.style.transition = ''; box.style.transform = ''; if (e.type === 'pointerup' && d > 80) closeSheet(); };
+  if (pull) pullToClose(box);
   build(body); document.body.appendChild(scrim); void scrim.offsetWidth; scrim.classList.add('open');
   sheetState = { scrim: scrim, box: box, onClose: onClose };
   fitKeyboard();
+}
+// Geser turun dari mana saja (bukan hanya pegangan) untuk menutup; ketukan pada tombol tetap jalan.
+function pullToClose(box) {
+  box.classList.add('pick');
+  var start = null, moved = false;
+  box.addEventListener('pointerdown', function (e) { if (!e.target.classList.contains('grip')) { start = { y: e.clientY, id: e.pointerId }; moved = false; } });
+  box.addEventListener('pointermove', function (e) {
+    if (!start || e.pointerId !== start.id) return;
+    var d = e.clientY - start.y;
+    if (!moved && d < 12) return;
+    if (!moved) { moved = true; box.style.transition = 'none'; try { box.setPointerCapture(e.pointerId); } catch (x) {} }
+    box.style.transform = 'translateY(' + Math.max(0, d) + 'px)';
+  });
+  function end(e) {
+    if (!start || e.pointerId !== start.id) return;
+    var d = e.clientY - start.y; start = null;
+    if (!moved) return;
+    box.style.transition = ''; box.style.transform = ''; if (e.type === 'pointerup' && d > 80) closeSheet();
+  }
+  box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
 }
 function closeSheet(now) {
   var s = sheetState; if (!s) return; sheetState = null;

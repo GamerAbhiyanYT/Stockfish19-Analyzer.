@@ -330,3 +330,7 @@ body.ui2 .sh-track #conLog { flex: 1; min-height: 0; max-height: none; overflow:
 .ed-board{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .ed-sq.lifted>*{opacity:.25}
 .ed-ghost{position:fixed;z-index:80;pointer-events:none;transform:translate(-50%,-50%) scale(1.27);display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 5px 4px rgba(0,0,0,.35))}
+.ed-sq b{position:absolute;font-size:11px;line-height:1.1;font-weight:800;color:#0d3320;pointer-events:none}
+.ed-sq .ed-rank{left:2px;top:1px}
+.ed-sq .ed-file{right:2px;bottom:1px}
+.ed-orient{text-align:center;margin:-4px 0 10px;font-size:13px;opacity:.8}

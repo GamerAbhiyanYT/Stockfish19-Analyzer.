@@ -69,6 +69,11 @@ const SHOTS = process.env.UISHOT;
   await page.click('[data-piece=wP]'); await page.click('#home [data-sq=b2]');
   await page.click('[data-piece=wB]'); await page.click('#home [data-sq=c4]');
   const want = await page.textContent('#edFen');
+  const coords = () => page.evaluate(() => [...document.querySelectorAll('#home .ed-rank')].map(e => e.textContent).join('') + '/' + [...document.querySelectorAll('#home .ed-file')].map(e => e.textContent).join(''));
+  ok(await coords() === '87654321/abcdefgh' && /White|Putih/.test(await page.textContent('#edOrient')), 'FEN Maker manual: koordinat, Putih di bawah');
+  await page.click('.ed-flip');
+  ok(await coords() === '12345678/hgfedcba' && /Black|Hitam/.test(await page.textContent('#edOrient')) && await page.textContent('#edFen') === want, 'FEN Maker manual: balik papan tidak mengubah FEN');
+  await page.click('.ed-flip');
   const png = await page.locator('#home .ed-board').screenshot();
   await page.click('#edClear'); await page.click('[data-seg=scan]');
   await page.setInputFiles('#file', { name: 'board.png', mimeType: 'image/png', buffer: png });
@@ -85,6 +90,51 @@ const SHOTS = process.env.UISHOT;
   const got = await page.textContent('#fenOut');
   ok(got.split(' ')[0] === want.split(' ')[0], 'pindai gambar membaca papan: ' + got + ' (mau ' + want + ')');
   await shot('result');
+  const marks = () => page.evaluate(() => [...document.querySelectorAll('#result .xsq b')].map(e => e.textContent).join(''));
+  const marks0 = await marks();
+  await page.click('#flipBoard');
+  ok((await marks()) !== marks0 && (await page.textContent('#fenOut')) !== got && /Black|Hitam/.test(await page.textContent('#orient')) && await page.locator('#side-w').count() === 0, 'Scan: satu tombol balik mengubah orientasi dan koordinat');
+  await page.click('#flipBoard');
+  ok((await page.textContent('#fenOut')) === got && (await marks()) === marks0, 'Scan: dibalik lagi kembali semula');
+  // petak ragu: silau di dua petak kosong, koreksi berurutan; crop pada gambar tinggi
+  const glare = Buffer.from(await page.evaluate(async b64 => {
+    const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+    const c = document.createElement('canvas'); c.width = img.width; c.height = Math.round(img.height * 1.8); const g = c.getContext('2d');
+    g.fillStyle = '#223'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0);
+    const k = img.width / 8; g.fillStyle = 'rgba(255,255,255,.85)'; [[3, 3], [4, 4]].forEach(([x, y]) => { g.beginPath(); g.arc((x + .5) * k, (y + .5) * k, k * .33, 0, 7); g.fill(); });
+    return c.toDataURL('image/png').split(',')[1];
+  }, png.toString('base64')), 'base64');
+  await page.getByText(/Scan another image|Scan gambar lain/).click();
+  await page.setInputFiles('#file', { name: 'g.png', mimeType: 'image/png', buffer: glare });
+  await page.waitForSelector('#h0');
+  await page.locator('#h0').scrollIntoViewIfNeeded();
+  const view = await page.locator('#home .crop>canvas:not(.loupe)').boundingBox(), h0 = await page.locator('#h0').boundingBox();
+  await page.mouse.move(h0.x + 22, h0.y + 22); await page.mouse.down(); await page.mouse.move(view.x + 2, view.y + 2, { steps: 5 });
+  let loupe = await page.locator('#home .loupe').boundingBox();
+  ok(Math.abs(loupe.width - loupe.height) < 1 && loupe.width < 130 && Math.hypot(loupe.x + loupe.width / 2 - view.x, loupe.y + loupe.height / 2 - view.y) < 150, 'kaca pembesar bulat dan dekat titik: ' + Math.round(loupe.width) + 'x' + Math.round(loupe.height));
+  await shot('loupe');
+  await page.mouse.up();
+  ok(!(await page.locator('#home .loupe').isVisible()), 'kaca pembesar hilang saat dilepas');
+  const side = view.width;   // papan = bagian atas gambar, selebar gambar
+  const pts = [[view.x + 1, view.y + 1], [view.x + side - 1, view.y + 1], [view.x + side - 1, view.y + side - 1], [view.x + 1, view.y + side - 1]];
+  for (let i = 0; i < 4; i++) { await page.locator('#h' + i).scrollIntoViewIfNeeded(); const dy = (await page.locator('#home .crop>canvas:not(.loupe)').boundingBox()).y - view.y; const h = await page.locator('#h' + i).boundingBox(); await page.mouse.move(h.x + 22, h.y + 22); await page.mouse.down(); await page.mouse.move(pts[i][0], pts[i][1] + dy, { steps: 6 }); await page.mouse.up(); }
+  await page.click('#straight'); await page.click('#scan'); await page.waitForSelector('#result', { timeout: 15000 });
+  const doubtful = await page.locator('#result .xsq.unsure').count();
+  ok(doubtful >= 2, 'silau ditandai ragu: ' + doubtful + ' petak');
+  await page.locator('#result .xsq.unsure').first().click();
+  ok(await page.isVisible('.sheet.pick .square-zoom') && await page.isVisible('#set-keep'), 'lembar koreksi menampilkan potongan petak asli');
+  await page.waitForTimeout(500); await shot('pick');
+  const truth = {}; want.split(' ')[0].split('/').forEach((row, r) => { let f = 0; for (const ch of row) { if (/\d/.test(ch)) f += +ch; else { truth['abcdefgh'[f] + (8 - r)] = (ch === ch.toUpperCase() ? 'w' : 'b') + ch.toUpperCase(); f++; } } });
+  for (let i = 0; i < doubtful; i++) { const sq = (await page.textContent('.scrim.open #pickTitle')).slice(0, 2); await page.click('.scrim.open #set-' + (truth[sq] || 'empty')); await page.waitForTimeout(80); }
+  await page.waitForTimeout(400);
+  ok(await page.locator('#result .xsq.unsure').count() === 0 && await page.locator('.sheet').count() === 0, 'petak ragu dikoreksi berurutan lalu lembar tertutup');
+  await page.locator('#result [data-sq=a4]').click(); await page.waitForTimeout(400);
+  const pick = await page.locator('.sheet.pick h2').boundingBox();
+  await page.mouse.move(pick.x + 10, pick.y + 5); await page.mouse.down(); await page.mouse.move(pick.x + 10, pick.y + 160, { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(400);
+  ok(await page.locator('.sheet').count() === 0, 'geser turun menutup lembar');
+  await page.locator('#result [data-sq=a4]').click(); await page.waitForTimeout(400); await page.mouse.click(200, 30); await page.waitForTimeout(400);
+  ok(await page.locator('.sheet').count() === 0, 'ketuk area kosong menutup lembar');
+  ok((await page.textContent('#fenOut')).split(' ')[0] === want.split(' ')[0], 'setelah koreksi FEN sama dengan asli');
   await page.click('#anFen'); await page.waitForTimeout(500);
   ok((await page.evaluate(() => window.AX.currentFen())).split(' ')[0] === got.split(' ')[0], 'posisi hasil pindai dibuka di papan');
   ok(!(await page.evaluate(() => document.body.classList.contains('botgame'))), 'mode bot mati setelah papan baru');
@@ -123,6 +173,8 @@ const SHOTS = process.env.UISHOT;
   await page.click('#next');
   ok((await page.textContent('#next')).match(/Sure\?|Yakin\?/) && await page.evaluate(() => getComputedStyle(document.querySelector('#next')).backgroundColor) === 'rgb(217, 58, 58)', 'Next pertama: Yakin? berwarna merah');
   await page.click('#next'); await page.waitForTimeout(600);
+  // Puzzle acak bisa hanya punya satu langkah legal (tidak ada jawaban salah): ganti puzzle.
+  for (let i = 0; i < 10 && !(await move(false)); i++) { await page.click('#next'); await page.click('#next'); await page.waitForTimeout(600); }
   const first = await cur();
   for (let k = 1; k <= 3; k++) { await tap(await move(false)); await page.waitForTimeout(1200); if (k < 3) ok((await cur()).left === 3 - k && (await cur()).fen === first.fen, 'sisa kesempatan ' + (3 - k)); }
   ok((await cur()).s === 'coach' && (await cur()).fen === first.fen, 'kesempatan habis: Coach menunjukkan solusi');
@@ -239,7 +291,7 @@ const SHOTS = process.env.UISHOT;
   ok(!(await page.isDisabled('#lsNext')), 'pengenalan selesai setelah semua langkah dimainkan');
   await page.click('#introFree'); ok((await page.textContent('#introTask')).includes('Free'), 'coba bebas');
   await page.click('#lsNext');
-  for (let i = 0; i < 6 && !(await vis('#opt0')); i++) {
+  for (let i = 0; i < 6 && await page.evaluate(() => window.Study.lesson().step !== 4); i++) {   // soal ujian pertama bisa berupa soal papan
     if (await vis('#lsPlay')) await page.click('#lsNext');
     else if (await vis('#pracMsg')) {
       if (await page.isDisabled('#lsNext')) { const m = await page.evaluate(() => { const l = window.Study.lesson(), pr = window.COURSE[l.i].p[l.prac], p = window.Chess.Position.fromFen(pr[0]); return p.moveUci(window.Study.sanMove(p, pr[1])); }); await page.click('.px-modal [data-sq=' + m.slice(0, 2) + ']'); await page.click('.px-modal [data-sq=' + m.slice(2, 4) + ']'); }
