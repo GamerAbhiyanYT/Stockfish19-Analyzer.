@@ -24,6 +24,32 @@ function sprite(code) { var i = 'PNBRQK'.indexOf(code[1]); return el('i', { clas
 function codeOf(p) { return p ? (C.colorOf(p) === 0 ? 'w' : 'b') + 'PNBRQK'[[C.P, C.N, C.B, C.R, C.Q, C.K].indexOf(C.typeOf(p))] : null; }
 function sqName(s) { return 'abcdefgh'[s & 7] + ((s >> 3) + 1); }
 function toArr(fen) { var b = new Array(64).fill(null); fen.split(' ')[0].split('/').forEach(function (row, r) { var f = 0; row.split('').forEach(function (ch) { if (/\d/.test(ch)) f += +ch; else { b[(7 - r) * 8 + f] = (ch === ch.toUpperCase() ? 'w' : 'b') + ch.toUpperCase(); f++; } }); }); return b; }
+function dropGhost() { var g = document.querySelectorAll('.px-ghost'); for (var i = 0; i < g.length; i++) g[i].remove(); }
+// Bidak mengikuti jari. targets = petak tujuan sah (ditandai begitu bidak terangkat).
+function follow(bd, down, from, code, targets) {
+  var cell = bd.querySelector('[data-sq=' + sqName(from) + ']'), ghost = null, lastX = down.clientX;
+  function move(e) {
+    if (e.pointerId !== down.pointerId) return;
+    if (!ghost) {
+      if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) <= 8) return;
+      var w = cell.getBoundingClientRect().width;
+      dropGhost(); ghost = el('div', { class: 'px-ghost', style: 'width:' + w + 'px;height:' + w + 'px' }, sprite(code)); document.body.appendChild(ghost);
+      cell.classList.add('lifted', 'sel');
+      targets.forEach(function (t) { var c = bd.querySelector('[data-sq=' + sqName(t.sq) + ']'); c.classList.add('dot'); if (t.cap) c.classList.add('cap'); });
+    }
+    var tilt = Math.max(-9, Math.min(9, (e.clientX - lastX) * .9)); lastX = e.clientX;
+    ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px';
+    ghost.firstChild.style.transform = 'scale(1.27) rotate(' + tilt + 'deg)';
+  }
+  function end(e) {
+    if (e.pointerId !== down.pointerId) return;
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end);
+    if (!ghost) return;
+    dropGhost(); cell.classList.remove('lifted', 'sel');
+    bd.querySelectorAll('.dot').forEach(function (c) { c.classList.remove('dot', 'cap'); });
+  }
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+}
 // o: {cells:[64], flip, cls:{sq:'a b'}, onTap, coords}
 function board(o) {
   var bd = el('div', { class: 'board' });
@@ -31,7 +57,7 @@ function board(o) {
     var r = o.flip ? (i / 8 | 0) : 7 - (i / 8 | 0), f = o.flip ? 7 - i % 8 : i % 8, s = r * 8 + f;
     var cell = el('button', { type: 'button', class: 'xsq ' + ((r + f) % 2 ? '' : 'd ') + ((o.cls && o.cls[s]) || ''), 'data-sq': sqName(s), 'aria-label': sqName(s), tabindex: o.onTap ? 0 : -1 });
     if (o.onTap) cell.onclick = (function (s) { return function () { o.onTap(s); }; })(s);
-    if (o.onDrag) cell.addEventListener('pointerdown', (function (s) { return function (e) { if (e.pointerType === 'mouse' && e.button !== 0) return; o.onDrag('start', s, e); }; })(s));
+    if (o.onDrag) cell.addEventListener('pointerdown', (function (s) { return function (e) { if (e.pointerType === 'mouse' && e.button !== 0) return; var targets = o.onDrag('start', s, e); if (targets) follow(bd, e, s, o.cells[s], targets); }; })(s));
     if (o.coords !== false && i % 8 === 0) cell.appendChild(el('b', null, String(r + 1)));
     if (o.coords !== false && i >= 56) cell.appendChild(el('b', { class: 'file' }, 'abcdefgh'[f]));
     if (o.cells[s]) cell.appendChild(sprite(o.cells[s]));
@@ -62,6 +88,7 @@ function sanMove(pos, san) {
   return null;
 }
 // Papan yang bisa dimainkan: st = {pos, sel, cls, flip}
+var dropped = false;   // langkah hasil seret sudah "sampai", jadi tidak dianimasikan ulang
 function playable(st, onMove, redraw) {
   var legal = st.pos.legalMoves(), cls = Object.assign({}, st.cls), dragFrom = -1, suppressTap = false;
   function add(s, c) { cls[s] = (cls[s] || '') + ' ' + c; }
@@ -74,13 +101,14 @@ function playable(st, onMove, redraw) {
   return board({ cells: cellsOf(st.pos), flip: st.flip, cls: cls, arrow: st.arrow || null,
     onTap: onMove ? function (s) { if (suppressTap) { suppressTap = false; return; } choose(s); } : null,
     onDrag: onMove ? function (phase, s) {
-      if (phase === 'start') { var p = st.pos.board[s]; dragFrom = p && C.colorOf(p) === st.pos.turn ? s : -1; return; }
+      if (phase === 'start') { var p = st.pos.board[s]; dragFrom = p && C.colorOf(p) === st.pos.turn ? s : -1;
+        return dragFrom < 0 ? null : legal.filter(function (m) { return m.from === s; }).map(function (m) { return { sq: m.to, cap: !!st.pos.board[m.to] || ((m.from & 7) !== (m.to & 7) && codeOf(st.pos.board[m.from])[1] === 'P') }; }); }
       if (phase === 'cancel') { dragFrom = -1; return; }
       if (dragFrom < 0) return;
       var from = dragFrom; dragFrom = -1;
       if (from !== s) {
         var ms = legal.filter(function (m) { return m.from === from && m.to === s; });
-        if (ms.length) { suppressTap = true; st.sel = -1; onMove(ms.filter(function (m) { return m.promo === C.Q; })[0] || ms[0]); setTimeout(function(){ suppressTap = false; }, 80); }
+        if (ms.length) { suppressTap = true; st.sel = -1; dropped = true; onMove(ms.filter(function (m) { return m.promo === C.Q; })[0] || ms[0]); setTimeout(function(){ suppressTap = false; }, 80); dropped = false; }
         else { suppressTap = true; st.sel = from; choose(s); setTimeout(function(){ suppressTap = false; }, 80); }
       }
     } : null
@@ -130,13 +158,16 @@ function slide(root, from, to) {
     var free = all.filter(function (p) { return !s.solved[p.fen] && (!rare || p.rare); });
     if (!free.length) free = all.filter(function (p) { return !s.solved[p.fen]; });
     if (!free.length) free = all.slice();
-    free.sort(function (a, b) { return Math.abs(a.rating - s.rating) - Math.abs(b.rating - s.rating); });
-    var near = free.slice(0, 6); keep('puzzleN', n + 1);
+    // acak luas di sekitar rating (minimal 40 soal), supaya tiap pemasangan mendapat urutan berbeda
+    function gap(p) { return Math.abs(p.rating - s.rating); }
+    free.sort(function (a, b) { return gap(a) - gap(b); });
+    var limit = Math.max(gap(free[Math.min(39, free.length - 1)]), 150);
+    var near = free.filter(function (p) { return gap(p) <= limit; }); keep('puzzleN', n + 1);
     return near[Math.floor(Math.random() * near.length)];
   }
   function setPuzzle(z) {
     var pos = C.Position.fromFen(z.fen);
-    pz = { p: z, pos: pos, flip: pos.turn === 1, sel: -1, step: 0, hints: 0, left: 3, cls: {}, state: 'play', nextConfirm: false };
+    pz = { p: z, pos: pos, flip: pos.turn === 1, sel: -1, step: 0, hints: 0, used: 0, left: 3, cls: {}, state: 'play', nextConfirm: false };
   }
   function newPuzzle(delay) {
     clearTimeout(newT); pz = { state: 'loading' }; redraw();
@@ -146,12 +177,33 @@ function slide(root, from, to) {
   function record(ok) {
     var s = stats(), z = pz.p, before = s.rating;
     if (!s.solved[z.fen]) {
-      var exp = 1 / (1 + Math.pow(10, ((z.rating || 800) - s.rating) / 400)), gain = Math.max(0.25, 1 - 0.2 * pz.hints - 0.2 * (3 - pz.left));
+      var exp = 1 / (1 + Math.pow(10, ((z.rating || 800) - s.rating) / 400)), gain = Math.max(0.25, 1 - 0.2 * pz.used - 0.2 * (3 - pz.left));
       var d = ok ? Math.max(1, Math.round(40 * (1 - exp) * gain)) : -Math.round(40 * exp);
       s.rating = Math.max(400, s.rating + d); s.total++; if (ok) s.right++; s.solved[z.fen] = 1;
     }
-    s.list.push({ r: s.rating, ok: ok ? 1 : 0, h: pz.hints }); s.list = s.list.slice(-20); keep('puzzle', s); pz.delta = s.rating - before;
+    s.list.push({ r: s.rating, ok: ok ? 1 : 0, h: pz.used }); s.list = s.list.slice(-20); keep('puzzle', s); pz.delta = s.rating - before;
   }
+var NEXT_AFTER = 5000;
+function secondsLeft(z) { return Math.max(1, Math.ceil((z.deadline - Date.now()) / 1000)); }
+function countdown(z) {   // hanya mengubah angka di tombol, supaya Coach tidak digambar ulang
+  var t = setInterval(function () {
+    if (pz !== z) { clearInterval(t); return; }
+    if (Date.now() >= z.deadline) { clearInterval(t); newPuzzle(0); return; }
+    var n = document.getElementById('nextCount'); if (n) n.textContent = ' (' + secondsLeft(z) + ')';
+  }, 200);
+}
+// Penjelasan sesudah berhasil: langkah kunci, lalu seluruh garis bila lebih dari satu langkah.
+function solvedText(p) {
+  var pos = C.Position.fromFen(p.fen), first = pos.parseUci(p.moves[0]);
+  var text = T('Well done! ', 'Hebat! ') + coachExplanation(pos, first, p.moves);
+  if (p.moves.length > 1) {
+    var q = pos.clone(), line = [];
+    p.moves.forEach(function (u) { var m = q.parseUci(u); if (!m) return; line.push(q.san(m, q.legalMoves())); q.make(m); });
+    text += ' ' + T('Full line: ', 'Garis lengkap: ') + line.join(' ') + '.';
+    if (q.inCheck() && !q.legalMoves().length) text += ' ' + T('It ends in checkmate.', 'Berakhir dengan skakmat.');
+  }
+  return text;
+}
 function moveNow(z, m, mine, cls) {   // jalankan langkah dengan suara dan data animasi
   sound(soundFor(z.pos, m, mine)); z.pos.make(m); z.anim = m; z.cls = {}; z.cls[m.from] = z.cls[m.to] = cls;
 }
@@ -169,13 +221,15 @@ function answer(m) {
       z.state = 'coach';
       var correct = z.pos.parseUci(z.p.moves[z.step]);
       z.cls[correct.from] = 'coach-from'; z.cls[correct.to] = 'coach-to';
-      z.coachText = coachExplanation(z.pos, correct);
+      z.coachText = coachExplanation(z.pos, correct, z.p.moves.slice(z.step));
       redraw();
     }, 850);
     return;
   }
-  moveNow(z, m, true, 'good'); z.step++;
-  if (z.step >= z.p.moves.length) { z.state = 'right'; record(true); redraw(); setTimeout(function () { if (pz === z) sound('game-end'); }, 280); var w = document.querySelector('.boardwrap'); if (w) burst(w); return; }
+  moveNow(z, m, true, 'good'); z.step++; z.hints = 0; z.hintMsg = '';
+  if (z.step >= z.p.moves.length) { z.state = 'right'; z.solvedText = solvedText(z.p); z.deadline = Date.now() + NEXT_AFTER; z.nextConfirm = false; record(true); redraw(); setTimeout(function () { if (pz === z) sound('game-end'); }, 280); var w = document.querySelector('.boardwrap'); if (w) burst(w);
+    countdown(z);
+    return; }
   z.state = 'wait'; redraw();
   setTimeout(function () { if (pz !== z) return; moveNow(z, z.pos.parseUci(z.p.moves[z.step]), false, 'last'); z.step++; z.state = 'play'; redraw(); }, 600);
 }
@@ -183,7 +237,41 @@ function pieceName(code) {
   return ({ P: T('pawn','pion'), N: T('knight','kuda'), B: T('bishop','gajah'), R: T('rook','benteng'), Q: T('queen','menteri'), K: T('king','raja') })[code ? code[1] : ''] || T('piece','bidak');
 }
 // Fakta tentang langkah m yang bisa dibuktikan dari posisi. Tidak menebak motif.
-function moveFacts(pos, m) {
+function quietFacts(pos, m, q, line) {
+  var me = pos.turn, opp = 1 - me, piece = codeOf(q.board[m.to]), name = pieceName(piece), out = [], s;
+  var view = q.clone(); view.turn = me; view.ep = -1;
+  var reach = view.legalMoves().filter(function (r) { return r.from === m.to; });
+  if (pos._attacked(m.from, opp) && !q._attacked(m.to, opp)) out.push(T('The ' + name + ' was under attack on ' + sqName(m.from) + '; on ' + sqName(m.to) + ' it is not.', capital(name) + ' tadinya diserang di ' + sqName(m.from) + '; di ' + sqName(m.to) + ' tidak lagi.'));
+  var guard = [];
+  for (s = 0; s < 64; s++) {
+    var own = codeOf(q.board[s]);
+    if (s === m.to || !own || own[0] !== piece[0] || own[1] === 'K') continue;
+    var t = view.clone(); t.board[s] = opp << 3 | C.P;   // ganti dengan bidak lawan: bila bisa ditangkap, petak itu terjaga
+    if (t.legalMoves().some(function (r) { return r.from === m.to && r.to === s; })) guard.push({ s: s, hot: q._attacked(s, opp), pawn: own[1] === 'P', text: pieceName(own) + ' ' + sqName(s) });
+  }
+  guard.sort(function (a, b) { return (b.hot - a.hot) || (a.pawn - b.pawn); });
+  if (guard.length) out.push(T('It now protects the ' + guard[0].text + (guard[0].hot ? ', which is under attack.' : '.'), 'Sekarang ia melindungi ' + guard[0].text + (guard[0].hot ? ' yang sedang diserang.' : '.')));
+  var pawns = reach.filter(function (r) { var c = codeOf(q.board[r.to]); return c && c[1] === 'P'; }).map(function (r) { return sqName(r.to); });
+  if (pawns.length) out.push(T('It attacks the pawn on ' + pawns[0] + '.', 'Ia menyerang pion di ' + pawns[0] + '.'));
+  var king = q.board.indexOf(opp << 3 | C.K), near = reach.filter(function (r) { return Math.abs((r.to & 7) - (king & 7)) <= 1 && Math.abs((r.to >> 3) - (king >> 3)) <= 1; }).map(function (r) { return sqName(r.to); }).filter(function (v, i, a) { return a.indexOf(v) === i; });
+  if (piece[1] !== 'P' && near.length) out.push(T('It controls ' + near.join(', ') + ' next to the enemy king.', 'Ia menguasai ' + near.join(', ') + ' di dekat raja lawan.'));
+  out = out.slice(0, 2);
+  if (!out.length) {
+    var before = pos.legalMoves().filter(function (r) { return r.from === m.from; }).length;
+    if (reach.length > before) out.push(T('The ' + name + ' gets more room: ' + reach.length + ' possible moves instead of ' + before + '.', capital(name) + ' jadi lebih leluasa: ' + reach.length + ' kemungkinan langkah, sebelumnya ' + before + '.'));
+  }
+  if (line && line.length > 2) {
+    var p = q.clone(), reply = p.parseUci(line[1]);
+    if (reply) {
+      var a = p.san(reply, p.legalMoves()); p.make(reply); var next = p.parseUci(line[2]);
+      if (next) { var b = p.san(next, p.legalMoves()); out.push(T('In the solution line, after ' + a + ' you continue with ' + b + '.', 'Di garis solusi, setelah ' + a + ' lanjutkan dengan ' + b + '.')); }
+    }
+  }
+  if (!out.length) out.push(T('A quiet move: no check and no capture.', 'Ini langkah tenang: tanpa skak dan tanpa menangkap.'));
+  return out;
+}
+function capital(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+function moveFacts(pos, m, line) {
   var code = codeOf(pos.board[m.from]), q = pos.clone(); q.make(m);
   var out = [], check = q.inCheck(), replies = q.legalMoves();
   if (check && !replies.length) out.push(T('It is checkmate.', 'Ini skakmat.'));
@@ -210,25 +298,36 @@ function moveFacts(pos, m) {
       .map(function (s) { return pieceName(codeOf(q.board[s])) + ' ' + sqName(s); });
     if (hit.length) out.push(T('From ' + sqName(m.to) + ' it now attacks: ' + hit.join(', ') + '.', 'Dari ' + sqName(m.to) + ' bidak ini sekarang menyerang: ' + hit.join(', ') + '.'));
   }
+  if (!out.length) out = quietFacts(pos, m, q, line);
   return out.join(' ');
 }
-function coachExplanation(pos, m) {
+function coachExplanation(pos, m, line) {
   var san = pos.san(m, pos.legalMoves()), p = pieceName(codeOf(pos.board[m.from]));
   var head = T('The correct move is ' + san + ': ' + p + ' from ' + sqName(m.from) + ' to ' + sqName(m.to) + '.', 'Langkah yang benar adalah ' + san + ': ' + p + ' dari ' + sqName(m.from) + ' ke ' + sqName(m.to) + '.');
-  return head + ' ' + moveFacts(pos, m);
+  return head + ' ' + moveFacts(pos, m, line);
 }
 function hintText(level) {
   var m = pz.pos.parseUci(pz.p.moves[pz.step]), name = pieceName(codeOf(pz.pos.board[m.from]));
   if (level === 1) return T('Look at your ' + name + ' on ' + sqName(m.from) + '.', 'Perhatikan ' + name + ' milikmu di ' + sqName(m.from) + '.');
   if (level === 2) return T('The move is ' + sqName(m.from) + ' → ' + sqName(m.to) + '. Follow the arrow on the board.', 'Langkahnya ' + sqName(m.from) + ' → ' + sqName(m.to) + '. Ikuti panah pada papan.');
-  return coachExplanation(pz.pos, m);
+  return coachExplanation(pz.pos, m, pz.p.moves.slice(pz.step));
 }
-function coachCard(message, mood) {
-  var card = el('section', { class: 'puzzle-coach ' + (mood || 'guide'), 'aria-label': 'Puzzle coach' });
-  var art = el('div', { class: 'coach-bot', html: '<svg viewBox="0 0 180 220" role="img" aria-label="Friendly humanoid chess coach robot"><defs><linearGradient id="botMetal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#eafff5"/><stop offset=".45" stop-color="#8bcbb0"/><stop offset="1" stop-color="#367d63"/></linearGradient><linearGradient id="botGlass" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#123e32"/><stop offset="1" stop-color="#061b17"/></linearGradient></defs><ellipse cx="90" cy="211" rx="48" ry="7" fill="#000" opacity=".22"/><g class="bot-body"><path d="M70 91h40l8 13-4 53H66l-4-53z" fill="url(#botMetal)" stroke="#d5fff0" stroke-width="2"/><path d="M72 105h36l4 39H68z" fill="#164b3b" stroke="#4de8e0" stroke-width="2"/><rect x="78" y="116" width="24" height="18" rx="5" fill="#07170f"/><path d="M83 125h14" stroke="#7bf0a8" stroke-width="3" stroke-linecap="round"/><circle cx="90" cy="110" r="3" fill="#c6ff4d"/><path d="M67 106Q52 108 48 124l-8 29q-2 9 7 11 7 1 10-7l13-29" fill="#8bcbb0" stroke="#d5fff0" stroke-width="3" stroke-linejoin="round"/><circle cx="45" cy="159" r="8" fill="#4de8e0" stroke="#d5fff0" stroke-width="2"/><g class="bot-arm"><path d="M113 106q15 2 19 18l8 29q2 9-7 11-7 1-10-7l-13-29" fill="#8bcbb0" stroke="#d5fff0" stroke-width="3" stroke-linejoin="round"/><circle cx="135" cy="159" r="8" fill="#4de8e0" stroke="#d5fff0" stroke-width="2"/></g><path d="M74 157l-3 27h14l5-21 5 21h14l-3-27" fill="#8bcbb0" stroke="#d5fff0" stroke-width="3" stroke-linejoin="round"/><path d="M69 181h18v14H64q-4-8 5-14M93 181h18q9 6 5 14H98z" fill="#245b49" stroke="#d5fff0" stroke-width="2"/><path d="M83 91v-8h14v8" stroke="#d5fff0" stroke-width="5"/><rect x="51" y="17" width="78" height="76" rx="24" fill="#8bcbb0" stroke="#eafff5" stroke-width="3"/><path d="M59 35q30-22 62 0v35q-30 25-62 0z" fill="#07170f" stroke="#4de8e0" stroke-width="2"/><g class="bot-eyes"><ellipse cx="75" cy="52" rx="7" ry="9" fill="#c6ff4d"/><ellipse cx="105" cy="52" rx="7" ry="9" fill="#c6ff4d"/><circle cx="77" cy="50" r="2" fill="#fff"/><circle cx="107" cy="50" r="2" fill="#fff"/></g><path class="bot-brows" d="M68 39q7-5 14 0M98 39q7-5 14 0" fill="none" stroke="#c6ff4d" stroke-width="3" stroke-linecap="round"/><path class="bot-mouth" d="M77 68q13 10 26 0" fill="none" stroke="#7bf0a8" stroke-width="4" stroke-linecap="round"/><path d="M51 47h-9v19h9M129 47h9v19h-9" fill="#367d63" stroke="#d5fff0" stroke-width="3"/><circle cx="45" cy="57" r="5" fill="#c6ff4d"/><circle cx="135" cy="57" r="5" fill="#c6ff4d"/><path d="M90 11v6M85 11h10" stroke="#4de8e0" stroke-width="3" stroke-linecap="round"/></g></svg>' });
+function coachCard(message, mood, id) {
+  var card = el('section', { class: 'puzzle-coach mood-' + mood, 'data-mood': mood, 'aria-label': 'Puzzle coach', role: 'status' });
+  var art = el('div', { class: 'coach-bot', html: '<svg viewBox="0 0 180 220" role="img" aria-label="Friendly humanoid chess coach robot"><defs><linearGradient id="botMetal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#eafff5"/><stop offset=".45" stop-color="#8bcbb0"/><stop offset="1" stop-color="#367d63"/></linearGradient><linearGradient id="botGlass" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#123e32"/><stop offset="1" stop-color="#061b17"/></linearGradient></defs><ellipse cx="90" cy="211" rx="48" ry="7" fill="#000" opacity=".22"/><g class="bot-body"><path d="M70 91h40l8 13-4 53H66l-4-53z" fill="url(#botMetal)" stroke="#d5fff0" stroke-width="2"/><path d="M72 105h36l4 39H68z" fill="#164b3b" stroke="#4de8e0" stroke-width="2"/><rect x="78" y="116" width="24" height="18" rx="5" fill="#07170f"/><path d="M83 125h14" stroke="#7bf0a8" stroke-width="3" stroke-linecap="round"/><circle cx="90" cy="110" r="3" fill="#c6ff4d"/><g class="bot-arm-l"><path d="M67 106Q52 108 48 124l-8 29q-2 9 7 11 7 1 10-7l13-29" fill="#8bcbb0" stroke="#d5fff0" stroke-width="3" stroke-linejoin="round"/><circle cx="45" cy="159" r="8" fill="#4de8e0" stroke="#d5fff0" stroke-width="2"/></g><g class="bot-arm"><path d="M113 106q15 2 19 18l8 29q2 9-7 11-7 1-10-7l-13-29" fill="#8bcbb0" stroke="#d5fff0" stroke-width="3" stroke-linejoin="round"/><circle cx="135" cy="159" r="8" fill="#4de8e0" stroke="#d5fff0" stroke-width="2"/></g><path d="M74 157l-3 27h14l5-21 5 21h14l-3-27" fill="#8bcbb0" stroke="#d5fff0" stroke-width="3" stroke-linejoin="round"/><path d="M69 181h18v14H64q-4-8 5-14M93 181h18q9 6 5 14H98z" fill="#245b49" stroke="#d5fff0" stroke-width="2"/><path d="M83 91v-8h14v8" stroke="#d5fff0" stroke-width="5"/><g class="bot-head"><rect x="51" y="17" width="78" height="76" rx="24" fill="#8bcbb0" stroke="#eafff5" stroke-width="3"/><path d="M59 35q30-22 62 0v35q-30 25-62 0z" fill="#07170f" stroke="#4de8e0" stroke-width="2"/><g class="bot-eyes"><ellipse cx="75" cy="52" rx="7" ry="9" fill="#c6ff4d"/><ellipse cx="105" cy="52" rx="7" ry="9" fill="#c6ff4d"/><circle cx="77" cy="50" r="2" fill="#fff"/><circle cx="107" cy="50" r="2" fill="#fff"/></g><path class="bot-brows" d="M68 39q7-5 14 0M98 39q7-5 14 0" fill="none" stroke="#c6ff4d" stroke-width="3" stroke-linecap="round"/><g class="bot-mouths"><path class="mo mo-smile" d="M77 68q13 10 26 0" fill="none" stroke="#7bf0a8" stroke-width="4" stroke-linecap="round"/><ellipse class="mo mo-talk bot-mouth" cx="90" cy="71" rx="9" ry="4" fill="#7bf0a8"/><path class="mo mo-grin" d="M75 66q15 20 30 0z" fill="#c6ff4d"/><path class="mo mo-frown" d="M78 75q12-10 24 0" fill="none" stroke="#ff9a9a" stroke-width="4" stroke-linecap="round"/><path class="mo mo-flat" d="M80 72h17" fill="none" stroke="#7bf0a8" stroke-width="4" stroke-linecap="round"/></g><path d="M51 47h-9v19h9M129 47h9v19h-9" fill="#367d63" stroke="#d5fff0" stroke-width="3"/><circle cx="45" cy="57" r="5" fill="#c6ff4d"/><circle cx="135" cy="57" r="5" fill="#c6ff4d"/><path d="M90 11v6M85 11h10" stroke="#4de8e0" stroke-width="3" stroke-linecap="round"/></g></g></svg>' });
   card.appendChild(art);
-  card.appendChild(el('div', { class: 'puzzle-coach-copy' }, el('b', null, T('Your chess coach', 'Coach caturmu')), el('p', null, message)));
+  card.appendChild(el('div', { class: 'puzzle-coach-copy' }, el('b', null, T('Your chess coach', 'Coach caturmu')), el('p', { id: id }, message)));
   return card;
+}
+// Lima keadaan Coach: diam, berpikir, benar, salah, menjelaskan.
+function coachSays(black) {
+  if (pz.state === 'coach') return coachCard(pz.coachText, 'explain');
+  if (pz.state === 'right') return coachCard(pz.solvedText, 'right', 'solvedText');
+  if (pz.state === 'wrong') return coachCard(pz.left ? T('Not that one. Chances left: ' + pz.left + '.', 'Bukan itu. Sisa kesempatan: ' + pz.left + '.') : T('Let me show you.', 'Saya tunjukkan, ya.'), 'wrong');
+  if (pz.state === 'wait') return coachCard(T('Correct. Watch the reply.', 'Benar. Perhatikan balasannya.'), 'right');
+  if (pz.hints) return coachCard('💡 ' + pz.hintMsg, 'explain', 'hintText');
+  if (pz.sel >= 0) return coachCard(T('Where should it go? Check what the opponent can do next.', 'Mau ke mana? Periksa dulu apa balasan lawan.'), 'think');
+  return coachCard(black ? T('Find the best move for Black.', 'Cari langkah terbaik untuk Hitam.') : T('Find the best move for White.', 'Cari langkah terbaik untuk Putih.'), 'idle');
 }
 function renderPuzzle(main) {
   if (!pz) setPuzzle(pick());
@@ -250,15 +349,15 @@ function renderPuzzle(main) {
     var bd = playable(st, pz.state === 'play' ? function (m) { pz.sel = -1; answer(m); } : null, function () { pz.sel = st.sel; redraw(); });
     if (pz.shake) { bd.classList.add('shake'); pz.shake = false; }
     main.appendChild(bd);
-    if (pz.anim) { var an = pz.anim, moved = codeOf((pz.show || pz.pos).board[an.to]); pz.anim = null; requestAnimationFrame(function () { slide(bd, an.from, an.to); if (moved && moved[1] === 'K' && Math.abs(an.to - an.from) === 2) { var k = an.to > an.from; slide(bd, an.from + (k ? 3 : -4), an.from + (k ? 1 : -1)); } }); }
-    if (pz.hints && pz.state === 'play') main.appendChild(el('p', { class: 'xcard hint-explanation', id: 'hintText' }, '💡 ' + pz.hintMsg));
-    if (pz.state === 'coach') main.appendChild(coachCard(pz.coachText || coachExplanation(pz.pos, pz.pos.parseUci(pz.p.moves[pz.step])), 'solution'));
+    var byDrag = dropped; dropped = false;   // hasil seret sudah sampai: jangan diluncurkan lagi
+    if (pz.anim) { var an = pz.anim, moved = codeOf((pz.show || pz.pos).board[an.to]); pz.anim = null; requestAnimationFrame(function () { if (!byDrag) slide(bd, an.from, an.to); if (moved && moved[1] === 'K' && Math.abs(an.to - an.from) === 2) { var k = an.to > an.from; slide(bd, an.from + (k ? 3 : -4), an.from + (k ? 1 : -1)); } }); }
+    main.appendChild(coachSays(black));
   }
   var bulbs = el('div', { class: 'hints' }, [1, 2, 3].map(function (i) {
-    var used = pz.hints >= i, b = btn(used ? 'used' : '', el('span', { html: '<svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.700c.700.600 1 1.300 1 2.300h6c0-1 .300-1.700 1-2.300A7 7 0 0 0 12 2zM9 19h6v1.500H9zM10 21.500h4V23h-4z"/></svg>' }), function () { if (pz.state !== 'play' || pz.hints !== i - 1) return; pz.hints = i; pz.hintMsg = hintText(i); redraw(); }, 'bulb' + i);
+    var used = pz.hints >= i, b = btn(used ? 'used' : '', el('span', { html: '<svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.700c.700.600 1 1.300 1 2.300h6c0-1 .300-1.700 1-2.300A7 7 0 0 0 12 2zM9 19h6v1.500H9zM10 21.500h4V23h-4z"/></svg>' }), function () { if (pz.state !== 'play' || pz.hints !== i - 1) return; pz.hints = i; pz.used = Math.max(pz.used, i); pz.hintMsg = hintText(i); redraw(); }, 'bulb' + i);
     b.setAttribute('aria-label', T('Hint ', 'Petunjuk ') + i); b.disabled = pz.state !== 'play' || pz.hints < i - 1; return b;
   }));
-  var next = btn(pz.nextConfirm ? 'primary next next-confirm' : 'primary next', [pz.nextConfirm ? T('Sure?', 'Yakin?') : T('Next', 'Lanjut'), el('span', null, pz.nextConfirm ? '✓' : '→')], function () { if (!pz.nextConfirm) { pz.nextConfirm = true; redraw(); return; } if (pz.state === 'play' || pz.state === 'wait') record(false); newPuzzle(); }, 'next');
+  var next = btn(pz.nextConfirm ? 'primary next next-confirm' : 'primary next', [pz.nextConfirm ? T('Sure?', 'Yakin?') : T('Next', 'Lanjut'), pz.state === 'right' ? el('b', { id: 'nextCount' }, ' (' + secondsLeft(pz) + ')') : null, el('span', null, pz.nextConfirm ? '✓' : '→')], function () { if (pz.state === 'right') { newPuzzle(); return; } if (!pz.nextConfirm) { pz.nextConfirm = true; redraw(); return; } if (pz.state === 'play' || pz.state === 'wait') record(false); newPuzzle(); }, 'next');
   next.disabled = pz.state === 'loading' || pz.state === 'wrong' || pz.state === 'wait';
   main.appendChild(el('div', { class: 'under' }, bulbs, next));
   main.appendChild(perfCard());

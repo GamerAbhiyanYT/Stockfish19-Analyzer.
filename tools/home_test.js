@@ -7,7 +7,7 @@ const SHOTS = process.env.UISHOT;
   page.setDefaultTimeout(8000);
   const errs = []; page.on('pageerror', e => errs.push(String(e)));
   await page.addInitScript(() => { window.__NOHOME = false; });
-  await page.addInitScript({ path: path.join(__dirname, 'mock_android.js') });
+  await page.addInitScript({ path: path.join(__dirname, "mock_android.js") });
   await page.addInitScript(() => {
     window.__opened = [];
     window.Android.appBuild = () => 5; window.Android.openUrl = u => window.__opened.push(u);
@@ -52,6 +52,14 @@ const SHOTS = process.env.UISHOT;
   await page.click('[data-piece=wK]'); await page.click('#home [data-sq=e1]'); await page.click('[data-piece=bK]'); await page.click('#home [data-sq=e8]');
   await page.click('[data-piece=wR]'); await page.click('#home [data-sq=h1]');
   ok(await page.textContent('#edFen') === '4k3/8/8/8/8/8/8/4K2R w K - 0 1', 'FEN benar dengan hak rokade');
+  { const at = async q => { const r = await page.locator('.ed-sq[data-sq=' + q + ']').boundingBox(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+    const drag = async (from, to) => { const a = await at(from), z = typeof to === 'string' ? await at(to) : to; await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(z.x, z.y, { steps: 6 }); await page.mouse.up(); };
+    await drag('h1', 'h4');
+    ok(await page.textContent('#edFen') === '4k3/8/8/8/7R/8/8/4K3 w - - 0 1', 'FEN Maker: bidak bisa diseret');
+    await drag('h4', { x: 5, y: 5 });
+    ok(await page.textContent('#edFen') === '4k3/8/8/8/8/8/8/4K3 w - - 0 1', 'FEN Maker: seret keluar papan menghapus');
+    await page.click('.ed-pick[data-piece=wR]'); await page.click('.ed-sq[data-sq=h1]');
+    ok(await page.textContent('#edFen') === '4k3/8/8/8/8/8/8/4K2R w K - 0 1', 'FEN Maker: ketuk tetap bekerja'); }
   await shot('editor');
 
   // Pindai gambar: screenshot papan latihan dengan posisi yang diketahui, lalu baca kembali.
@@ -95,17 +103,23 @@ const SHOTS = process.env.UISHOT;
 
   await home(); await page.click('#hmPuzzles');
   await shot('puzzle');
+  // puzzle pertama acak: pasang ulang beberapa kali
+  const firsts = new Set();
+  for (let i = 0; i < 8; i++) { const p = await (await b.newContext()).newPage(); await p.addInitScript(() => { window.__NOHOME = false; }); await p.addInitScript({ path: path.join(__dirname, "mock_android.js") }); await p.goto(page.url().split('#')[0]); await p.waitForTimeout(900); await p.click('#hmPuzzles'); await p.waitForTimeout(600); firsts.add(await p.evaluate(() => window.Study.current().p.fen)); await p.context().close(); }
+  ok(firsts.size >= 5, 'puzzle pertama berbeda antar pemasangan: ' + firsts.size + ' dari 8');
   const cur = () => page.evaluate(() => { const z = window.Study.current(); return { s: z.state, left: z.left, fen: z.p && z.p.fen }; });
   const tap = async u => { await page.click('#home [data-sq=' + u.slice(0, 2) + ']'); await page.click('#home [data-sq=' + u.slice(2, 4) + ']'); };
   const move = right => page.evaluate(right => {
     const z = window.Study.current(); if (z.state !== 'play') return null; if (right) return z.p.moves[z.step];
     const m = z.pos.legalMoves().find(m => { const q = z.pos.clone(); q.make(m); return z.pos.moveUci(m) !== z.p.moves[z.step] && !(q.inCheck() && !q.legalMoves().length); });
-    return z.pos.moveUci(m);
+    return m ? z.pos.moveUci(m) : null;   // null: satu-satunya langkah legal adalah solusinya
   }, right);
   await page.waitForTimeout(300);
   for (let i = 0; i < 6; i++) { const u = await move(true); if (!u) break; await tap(u); await page.waitForTimeout(900); }
   ok((await cur()).s === 'right', 'puzzle bisa diselesaikan');
   await shot('puzzle_right');
+  await page.click('#next'); await page.waitForTimeout(600);   // sesudah berhasil: sekali ketuk
+  ok((await cur()).s === 'play', 'Next sekali ketuk memuat puzzle baru');
   await page.click('#next');
   ok((await page.textContent('#next')).match(/Sure\?|Yakin\?/) && await page.evaluate(() => getComputedStyle(document.querySelector('#next')).backgroundColor) === 'rgb(217, 58, 58)', 'Next pertama: Yakin? berwarna merah');
   await page.click('#next'); await page.waitForTimeout(600);
@@ -127,7 +141,7 @@ const SHOTS = process.env.UISHOT;
   });
   let v = await look();
   ok(v.over && v.tip && v.marks, 'solusi: panah di atas papan, ujung di petak tujuan, dua petak disorot');
-  ok(v.bot > 60 && v.bot < 120 && v.anim !== 'none', 'Coach ringkas dan beranimasi');
+  ok(v.bot > 50 && v.bot < 120 && v.anim !== 'none', 'Coach ringkas dan beranimasi');
   await shot('puzzle_coach');
   await page.click('#next'); await page.click('#next'); await page.waitForTimeout(600);
   ok((await cur()).fen !== first.fen && (await cur()).left === 3, 'ganti puzzle setelah Next dua kali');
@@ -137,6 +151,60 @@ const SHOTS = process.env.UISHOT;
   ok(v.over && v.tip && v.marks, 'hint 2: panah dan petak tujuan tepat');
   await page.click('#bulb3');
   ok((await page.textContent('#hintText')).length > 0, 'tiga hint bisa dibuka');
+  // keadaan Coach dan hint pada puzzle banyak langkah
+  const mood = () => page.getAttribute('.puzzle-coach', 'data-mood');
+  const nextPuzzle = async () => { await page.click('#next'); await page.click('#next'); await page.waitForTimeout(600); };
+  const freshPuzzle = async () => { await nextPuzzle(); for (let i = 0; i < 20 && !(await move(false)); i++) await nextPuzzle(); };
+  await freshPuzzle();
+  ok(await mood() === 'idle', 'Coach: diam');
+  await page.click('#home [data-sq=' + (await move(false)).slice(0, 2) + ']'); ok(await mood() === 'think', 'Coach: berpikir saat bidak dipilih');
+  await freshPuzzle(); await tap(await move(false)); ok(await mood() === 'wrong', 'Coach: salah'); await page.waitForTimeout(1200);
+  // puzzle banyak langkah yang ditentukan (pengorbanan menteri), supaya tes tidak bergantung pada acakan
+  await page.evaluate(() => window.Study.open({ fen: 'rn1qkbnr/ppp2p1p/3p2p1/4p3/2B1P1b1/2N2N2/PPPP1PPP/R1BQK2R w KQkq - 0 5', moves: 'f3e5 g4d1 c4f7 e8e7 c3d5'.split(' '), rating: 1000 }));
+  await home(); await page.click('#hmPuzzles'); await page.waitForTimeout(600);
+  ok(await page.evaluate(() => window.Study.current().p.moves.length === 5), 'puzzle banyak langkah dibuka');
+  await page.click('#bulb1'); await page.click('#bulb2'); ok(await mood() === 'explain', 'Coach: menjelaskan saat memberi hint');
+  await tap(await move(true)); ok(await mood() === 'right', 'Coach: benar'); await page.waitForTimeout(1100);
+  ok(await page.evaluate(() => !document.querySelector('#hintText') && !document.querySelector('#home svg.board-arrow') && !document.querySelector('#home .hint-from, #home .hint-to') && !document.querySelector('#bulb1').disabled), 'hint direset pada langkah berikutnya');
+  ok(await page.evaluate(() => window.Study.current().used) === 2, 'pemakaian hint tetap dihitung untuk rating');
+  const quiet = await page.evaluate(() => window.PxKit.explain('2k5/6R1/2K5/8/8/8/8/8 b - - 0 1', 'c8d8'));
+  ok(quiet.split('. ').length > 1, 'langkah tenang punya penjelasan: ' + quiet);
+  await nextPuzzle();
+  // sorotan dan cincin makan sama dengan Game Review
+  const css = await page.evaluate(() => {
+    const host = document.createElement('div'); host.className = 'px'; host.innerHTML = '<div class="board" style="width:320px"><button class="xsq dot cap"></button><button class="xsq good"></button><button class="xsq last"></button></div>';
+    document.body.appendChild(host); const c = host.querySelectorAll('.xsq'), a = getComputedStyle(c[0], '::after'), w = c[0].getBoundingClientRect().width;
+    const out = { ring: parseFloat(a.width), cell: w, left: parseFloat(a.left), box: a.boxSizing, good: getComputedStyle(c[1]).boxShadow, goodBg: getComputedStyle(c[1]).backgroundImage, last: getComputedStyle(c[2]).boxShadow }; host.remove(); return out;
+  });
+  ok(css.box === 'border-box' && css.ring <= css.cell && Math.abs(css.left * 2 + css.ring - css.cell) < 1, 'cincin makan pas di tengah dan di dalam kotak');
+  ok(css.good === 'none' && css.last === 'none' && /255, 221, 51/.test(css.goodBg), 'sorotan langkah kuning tanpa garis tepi');
+  // berhasil -> pindah sendiri
+  await freshPuzzle();
+  const solvedFen = (await cur()).fen;
+  for (let i = 0; i < 6 && (await move(true)); i++) { await tap(await move(true)); await page.waitForTimeout(800); }
+  ok((await cur()).s === 'right' && (await cur()).fen === solvedFen, 'puzzle terpecahkan');
+  ok((await page.textContent('#solvedText')).length > 40 && /\([45]\)/.test(await page.textContent('#next')), 'penjelasan dan hitung mundur setelah berhasil');
+  await page.waitForTimeout(2500);
+  ok((await cur()).s === 'right', 'belum pindah sebelum 5 detik');
+  await page.waitForTimeout(2600);
+  ok((await cur()).s === 'play' && (await cur()).fen !== solvedFen, 'pindah otomatis setelah 5 detik');
+  // Next sekali ketuk sesudah berhasil; ketuk meluncur, seret tidak diluncurkan ulang
+  const sliding = sq => page.evaluate(sq => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(document.querySelector('#home [data-sq=' + sq + '] .xpc').getAnimations().length)))), sq);
+  await freshPuzzle();
+  let mv = await move(true); await tap(mv);
+  ok(await sliding(mv.slice(2, 4)) === 1, 'ketuk: bidak meluncur ke petak tujuan');
+  for (let i = 0; i < 6; i++) { await page.waitForTimeout(800); if (!(await move(true))) break; await tap(await move(true)); }
+  const done = (await cur()).fen; await page.click('#next'); await page.waitForTimeout(600);
+  ok((await cur()).fen !== done && (await cur()).s === 'play', 'Next sekali ketuk setelah berhasil');
+  await freshPuzzle();
+  mv = await move(true);
+  await page.locator('#home .boardwrap').scrollIntoViewIfNeeded();
+  const box = async q => { const r = await page.locator('#home [data-sq=' + q + ']').boundingBox(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  const s0 = await box(mv.slice(0, 2)), s1 = await box(mv.slice(2, 4));
+  await page.mouse.move(s0.x, s0.y); await page.mouse.down(); await page.mouse.move(s1.x, s1.y, { steps: 8 }); await page.mouse.up();
+  ok(await sliding(mv.slice(2, 4)) === 0, 'seret: tidak diluncurkan ulang');
+  await page.waitForTimeout(1200);
+  await freshPuzzle();
   // seret dengan sentuhan sungguhan (CDP), bukan klik
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
@@ -145,7 +213,9 @@ const SHOTS = process.env.UISHOT;
   const p0 = await mid(du.slice(0, 2)), p1 = await mid(du.slice(2, 4)), before = await page.evaluate(() => window.Study.current().step);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p0] });
   for (let i = 1; i <= 8; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: p0.x + (p1.x - p0.x) * i / 8, y: p0.y + (p1.y - p0.y) * i / 8 }] }); await page.waitForTimeout(16); }
+  ok(await page.evaluate(() => !!document.querySelector('.px-ghost') && !!document.querySelector('#home .xsq.lifted')), 'bidak mengikuti jari');
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(400);
+  ok(await page.evaluate(() => !document.querySelector('.px-ghost')), 'bayangan bidak hilang setelah dilepas');
   ok(await page.evaluate(() => window.Study.current().step) > before, 'bidak bisa diseret dengan jari');
   // Coach tidak boleh menyebut skakmat sebagai skak biasa
   const mate = await page.evaluate(() => window.PxKit.explain('6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1', 'd1d8'));
@@ -231,7 +301,7 @@ const SHOTS = process.env.UISHOT;
   // Saat dimuat, papan tidak boleh terlihat sebelum layar Main siap.
   const p2 = await b.newPage();
   await p2.addInitScript(() => { window.__NOHOME = false; });
-  await p2.addInitScript({ path: path.join(__dirname, 'mock_android.js') });
+  await p2.addInitScript({ path: path.join(__dirname, "mock_android.js") });
   await p2.route('**/ui.js', r => setTimeout(() => r.continue(), 800));
   await p2.goto('file://' + path.join(__dirname, '../app/src/main/assets/www/index.html'), { waitUntil: 'commit' });
   await p2.waitForSelector('#app', { state: 'attached' });

@@ -46,12 +46,9 @@
 .px:not(#_) .xsq i.xpc{position:absolute;inset:6%;background-size:600% 200%;background-repeat:no-repeat;pointer-events:none}
 .px:not(#_) .xsq b{position:absolute;left:2px;top:0;font-size:11px;line-height:1.2;font-weight:800;color:var(--ink)}
 .px:not(#_) .xsq b.file{left:auto;top:auto;right:2px;bottom:0;z-index:1}
-.px:not(#_) .xsq.sel{background:#ffe978}
-.px:not(#_) .xsq.last{box-shadow:inset 0 0 0 3px var(--gold)}
-.px:not(#_) .xsq.dot::after{content:"";position:absolute;left:37%;top:37%;width:26%;height:26%;border-radius:50%;background:rgba(5,36,20,.42)}
-.px:not(#_) .xsq.dot.cap::after{left:3%;top:3%;width:94%;height:94%;background:none;border:4px solid rgba(5,36,20,.55);z-index:2}
+.px:not(#_) .xsq.dot::after{content:"";position:absolute;left:36%;top:36%;width:28%;height:28%;border-radius:50%;background:rgba(20,60,20,.38)}
+.px:not(#_) .xsq.dot.cap::after{box-sizing:border-box;inset:4%;width:auto;height:auto;background:none;border:5px solid rgba(20,60,20,.38);z-index:2}
 .px:not(#_) .xsq.moving{z-index:3}
-.px:not(#_) .xsq.good{background:var(--mint);box-shadow:inset 0 0 0 3px #0b8a46}
 .px:not(#_) .xsq.bad{background-image:linear-gradient(rgba(255,82,82,.52),rgba(255,82,82,.52))}
 .px:not(#_) .xsq.unsure{box-shadow:inset 0 0 0 2px var(--gold)}
 .px:not(#_) .xsq.unsure::before{content:"?";position:absolute;right:0;top:0;width:13px;height:13px;border-radius:50%;background:var(--gold);border:1px solid #fff;font:900 9px/11px var(--body);text-align:center;color:var(--ink);z-index:2}
@@ -174,28 +171,59 @@
 .px.px-modal:not(#_){justify-content:flex-end}
 
 /* Match the main analysis board palette and piece scale exactly. */
-.px:not(#_) .xsq.last{background-color:rgba(255,221,51,.38);box-shadow:inset 0 0 0 2px rgba(255,221,51,.35)}
-.px:not(#_) .xsq.sel{background-color:rgba(255,235,59,.55)}
+/* kuning tanpa garis tepi; lapisan di atas warna petak, sama seperti Game Review */
+.px:not(#_) .xsq.last,.px:not(#_) .xsq.good{background-image:linear-gradient(rgba(255,221,51,.38),rgba(255,221,51,.38))}
+.px:not(#_) .xsq.sel{background-image:linear-gradient(rgba(255,235,59,.55),rgba(255,235,59,.55))}
 
 /* Puzzle: panah (sama dengan Game Review), sorotan hint, tombol Yakin, dan Coach. */
 .px:not(#_) .board{position:relative}
 .px:not(#_) .board.can-drag{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .px:not(#_) svg.board-arrow{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
 .px:not(#_) .xsq.hint-from,.px:not(#_) .xsq.coach-from{background-image:linear-gradient(rgba(255,221,51,.55),rgba(255,221,51,.55))}
-.px:not(#_) .xsq.hint-to,.px:not(#_) .xsq.coach-to{background-image:linear-gradient(rgba(63,178,127,.5),rgba(63,178,127,.5))}
+.px:not(#_) .xsq.hint-to,.px:not(#_) .xsq.coach-to{background-image:linear-gradient(rgba(255,221,51,.55),rgba(255,221,51,.55))}
 .px:not(#_) .next.next-confirm{background:#d93a3a;border-color:#ffb0b0;color:#fff;box-shadow:0 0 14px rgba(255,82,82,.5)}
 .px:not(#_) .puzzle-coach{display:flex;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:12px}
-.px:not(#_) .coach-bot{flex:0 0 92px}
-.px:not(#_) .coach-bot svg{display:block;width:92px;height:auto;overflow:visible}
+.px:not(#_) .coach-bot{flex:0 0 72px}
+.px:not(#_) .coach-bot svg{display:block;width:72px;height:auto;overflow:visible}
 .px:not(#_) .puzzle-coach-copy{flex:1;min-width:0}
 .px:not(#_) .puzzle-coach-copy p{margin:4px 0 0}
 .px:not(#_) .bot-body{animation:px-bot-idle 2.4s ease-in-out infinite}
+.px:not(#_) .bot-head{transform-origin:90px 90px}
+.px:not(#_) .bot-arm{transform-origin:115px 110px}
+.px:not(#_) .bot-arm-l{transform-origin:65px 110px}
 .px:not(#_) .bot-eyes{transform-box:fill-box;transform-origin:center;animation:px-bot-blink 3.6s infinite}
-.px:not(#_) .bot-mouth{transform-box:fill-box;transform-origin:center;animation:px-bot-talk .42s ease-in-out 12 alternate}
-.px:not(#_) .bot-brows{animation:px-bot-brow 1.6s ease-in-out 3}
-.px:not(#_) .bot-arm{transform-origin:115px 110px;animation:px-bot-explain 1.6s ease-in-out 3}
+.px:not(#_) .mo{display:none}
+.px:not(#_) .mood-idle .mo-smile,.px:not(#_) .mood-explain .mo-talk,.px:not(#_) .mood-right .mo-grin,.px:not(#_) .mood-wrong .mo-frown,.px:not(#_) .mood-think .mo-flat{display:inline}
+/* diam: kepala menoleh pelan */
+.px:not(#_) .mood-idle .bot-head{animation:px-bot-look 5s ease-in-out infinite}
+/* berpikir: kepala miring, mata ke atas, tangan ke dagu */
+.px:not(#_) .mood-think .bot-head{transform:rotate(9deg)}
+.px:not(#_) .mood-think .bot-eyes{animation:none;transform:translate(3px,-6px)}
+.px:not(#_) .mood-think .bot-arm{transform:rotate(58deg)}
+/* benar: kedua tangan terangkat */
+.px:not(#_) .mood-right{border-color:var(--mint)}
+.px:not(#_) .mood-right .bot-arm{transform:rotate(-115deg)}
+.px:not(#_) .mood-right .bot-arm-l{transform:rotate(115deg)}
+.px:not(#_) .mood-right .bot-head{animation:px-bot-nod .5s ease-in-out 3}
+/* salah: menggeleng, alis turun */
+.px:not(#_) .mood-wrong{border-color:var(--coral)}
+.px:not(#_) .mood-wrong .bot-head{animation:px-bot-no .4s ease-in-out 3}
+.px:not(#_) .mood-wrong .bot-brows{transform:translateY(5px)}
+.px:not(#_) .mood-wrong .bot-eyes ellipse{fill:#ffb35c}
+/* menjelaskan: mulut bicara, alis dan tangan bergerak */
+.px:not(#_) .mood-explain .bot-mouth{transform-box:fill-box;transform-origin:center;animation:px-bot-talk .3s ease-in-out 16 alternate}
+.px:not(#_) .mood-explain .bot-head{animation:px-bot-nod 1.4s ease-in-out 3}
+.px:not(#_) .mood-explain .bot-brows{animation:px-bot-brow 1.6s ease-in-out 3}
+.px:not(#_) .mood-explain .bot-arm{animation:px-bot-explain 1.6s ease-in-out 3}
 @keyframes px-bot-idle{50%{transform:translateY(-4px)}}
 @keyframes px-bot-blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
-@keyframes px-bot-talk{to{transform:scaleY(1.9)}}
+@keyframes px-bot-talk{from{transform:scaleY(.4)}to{transform:scaleY(2)}}
 @keyframes px-bot-brow{50%{transform:translateY(-4px)}}
 @keyframes px-bot-explain{50%{transform:rotate(-28deg)}}
+@keyframes px-bot-look{30%{transform:rotate(-5deg)}70%{transform:rotate(5deg)}}
+@keyframes px-bot-nod{50%{transform:translateY(5px)}}
+@keyframes px-bot-no{25%{transform:translateX(-7px)}75%{transform:translateX(7px)}}
+/* bidak yang sedang diseret mengikuti jari, seperti Game Review */
+.px:not(#_) .xsq.lifted i.xpc{opacity:.25}
+.px-ghost{position:fixed;z-index:80;pointer-events:none;transform:translate(-50%,-50%)}
+.px-ghost i.xpc{position:absolute;inset:6%;background-size:600% 200%;background-repeat:no-repeat;transform:scale(1.27);filter:brightness(1.12) drop-shadow(0 5px 4px rgba(0,0,0,.35))}

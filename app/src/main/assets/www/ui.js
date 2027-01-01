@@ -567,6 +567,34 @@
   }
   function openEditor() { fromFen(AX.currentFen()); scanMode = false; window.FenScan.reset(); show('editor'); }
   function pieceEl(code) { return AX.pieceNode(('PNBRQK'.indexOf(code[1]) + 1) | ((code[0] === 'w' ? 0 : 1) << 3)); }
+  // Seret bidak ke petak lain; lepas di luar papan untuk menghapusnya. Ketuk tetap bekerja.
+  var edSkip = 0;
+  function edDrag(down, bd, cell, from) {
+    var code = ed.board[from], ghost = null;
+    if (!code || (down.pointerType === 'mouse' && down.button !== 0)) return;
+    function move(e) {
+      if (e.pointerId !== down.pointerId) return;
+      if (!ghost) {
+        if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) <= 8) return;
+        var w = cell.getBoundingClientRect().width;
+        ghost = el('div', 'ed-ghost'); ghost.style.width = ghost.style.height = w + 'px';
+        ghost.appendChild(pieceEl(code)); document.body.appendChild(ghost); cell.classList.add('lifted');
+      }
+      ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px';
+    }
+    function end(e) {
+      if (e.pointerId !== down.pointerId) return;
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end);
+      if (!ghost) return;
+      ghost.remove(); cell.classList.remove('lifted');
+      if (e.type === 'pointercancel') return;
+      var at = document.elementFromPoint(e.clientX, e.clientY), to = at && at.closest ? at.closest('.ed-sq') : null;
+      if (to === cell) { edSkip = Date.now() + 350; return; }   // dikembalikan: abaikan klik yang menyusul
+      if (to && bd.contains(to)) { var s = to.dataset.sq; ed.board[(Number(s[1]) - 1) * 8 + 'abcdefgh'.indexOf(s[0])] = code; }
+      ed.board[from] = null; render();
+    }
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+  }
   function renderEditor() {
     root.appendChild(header(tr('FEN maker')));
     root.appendChild(segmented([['manual', tr('Set up by hand')], ['scan', tr('Scan an image')]], scanMode ? 'scan' : 'manual', function (m) { scanMode = m === 'scan'; window.FenScan.reset(); render(); }));
@@ -575,9 +603,10 @@
     for (var i = 0; i < 64; i++) {
       var r = ed.flip ? Math.floor(i / 8) : 7 - Math.floor(i / 8), f = ed.flip ? 7 - i % 8 : i % 8;
       (function (sq) {
-        var c = btn('ed-sq ' + ((sq + (sq >> 3)) % 2 ? 'l' : 'd'), undefined, function () { ed.board[sq] = ed.pick === 'x' || ed.board[sq] === ed.pick ? null : ed.pick; render(); });
+        var c = btn('ed-sq ' + ((sq + (sq >> 3)) % 2 ? 'l' : 'd'), undefined, function () { if (Date.now() < edSkip) return; ed.board[sq] = ed.pick === 'x' || ed.board[sq] === ed.pick ? null : ed.pick; render(); });
         c.dataset.sq = 'abcdefgh'[sq & 7] + ((sq >> 3) + 1);
         if (ed.board[sq]) c.appendChild(pieceEl(ed.board[sq]));
+        c.addEventListener('pointerdown', function (e) { edDrag(e, bd, c, sq); });
         bd.appendChild(c);
       })(r * 8 + f);
     }
