@@ -98,11 +98,21 @@
       var m = new Uint8Array(n * n), count = 0;
       for (y = 3; y < n - 3; y++) for (x = 3; x < n - 3; x++) {
         i = (y * n + x) * 4;
-        if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 60) { m[y * n + x] = 1; count++; }
+        // Warna mencolok = panah atau penanda, bukan bidak.
+        var vivid = Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 100;
+        if (!vivid && Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 60) { m[y * n + x] = 1; count++; }
       }
       // Buang label koordinat: hanya piksel yang cukup banyak di tengah petak yang dihitung sebagai bidak.
       var mid = 0; for (y = 20; y < 44; y++) for (x = 20; x < 44; x++) mid += m[y * n + x];
       if (mid < 60) continue;
+      // Buang sisa garis dari petak sebelah: baris/kolom tepi yang hampir seluruhnya terisi.
+      for (i = 3; i < n - 3; i++) {
+        if (i >= 10 && i < n - 10) continue;
+        var row = 0, col = 0;
+        for (x = 3; x < n - 3; x++) { row += m[i * n + x]; col += m[x * n + i]; }
+        if (row > 0.85 * (n - 6)) for (x = 3; x < n - 3; x++) m[i * n + x] = 0;
+        if (col > 0.85 * (n - 6)) for (x = 3; x < n - 3; x++) m[x * n + i] = 0;
+      }
       keepCentral(m, n);   // sudut membulat dan huruf koordinat terpisah dari bidak, jadi dibuang
       var sh = shape(m, n); if (!sh) continue;
       // Warna bidak: median kecerahan piksel di dalam siluet saja (petak di sekelilingnya tidak ikut).
@@ -110,16 +120,46 @@
       for (i = 0; i < n * n; i++) if (!sh.out[i]) inside.push(lum(d, i * 4));
       inside.sort(function (p, q) { return p - q; });
       var white = inside[inside.length >> 1] > 135;
-      var best = null, bs = -1, second = -1;
-      tpls.forEach(function (t) {
+      var ranked = tpls.map(function (t) {
         var inter = 0, uni = 0;
         for (var j = 0; j < T * T; j++) { var a = sh.s[j], b = t.sh.s[j]; if (a && b) inter++; if (a || b) uni++; }
-        var s = inter / uni - 0.35 * (Math.abs(sh.w - t.sh.w) + Math.abs(sh.h - t.sh.h));
-        if (s > bs) { if (best && best.type !== t.type) second = bs; bs = s; best = t; } else if (s > second && t.type !== best.type) second = s;
-      });
-      out.push({ row: r, file: f, code: (white ? 'w' : 'b') + best.type, score: bs, margin: bs - second, odd: inside.length < 250 });
+        return { type: t.type, s: inter / uni - 0.35 * (Math.abs(sh.w - t.sh.w) + Math.abs(sh.h - t.sh.h)) };
+      }).sort(function (p, q) { return q.s - p.s; });
+      var best = ranked[0], next = ranked.filter(function (p) { return p.type !== best.type; })[0], col = white ? 'w' : 'b';
+      out.push({ row: r, file: f, code: col + best.type, alt: col + next.type, score: best.s, margin: best.s - next.s, odd: inside.length < 250 });
     }
     return out;
+  }
+  // Garis petak yang sebenarnya di dalam gambar 512x512 yang sudah diluruskan: potongan yang sedikit terlalu
+  // lebar/sempit membuat petak pinggir kemasukan petak sebelah. Tiap sumbu dicari sendiri dari 9 garis berjarak sama.
+  function grid(flat) {
+    var d = flat.getContext('2d').getImageData(0, 0, 512, 512).data;
+    function axis(step, other) {   // step: jarak indeks sepanjang sumbu, other: sepanjang garis
+      var P = new Float64Array(512), i, j;
+      for (i = 1; i < 511; i++) for (j = 0; j < 512; j += 2) {
+        var a = (j * other + (i - 1) * step) * 4, b = (j * other + (i + 1) * step) * 4;
+        P[i] += Math.min(40, Math.abs(d[a] - d[b]) + Math.abs(d[a + 1] - d[b + 1]) + Math.abs(d[a + 2] - d[b + 2]));
+      }
+      function score(x0, w) {
+        var s = 0;
+        for (var k = 1; k <= 7; k++) { var x = Math.round(x0 + k * w); s += Math.max(P[x - 1] || 0, P[x] || 0, P[x + 1] || 0); }
+        return s;
+      }
+      var nominal = score(0, 64), best = { x: 0, w: 64, s: nominal };
+      for (var w = 56; w <= 72; w += 0.25) for (var x0 = -32; x0 <= 32; x0++) {
+        var s = score(x0, w) - (Math.abs(x0) + 8 * Math.abs(w - 64)) * nominal * 0.0002;   // seri: pilih yang paling dekat potongan pengguna
+        if (s > best.s) best = { x: x0, w: w, s: s };
+      }
+      return best.s > nominal * 1.02 ? best : { x: 0, w: 64 };
+    }
+    var h = axis(1, 512), v = axis(512, 1);
+    return h.w === 64 && !h.x && v.w === 64 && !v.x ? null : { x: h.x, y: v.x, w: h.w * 8, h: v.w * 8 };
+  }
+  // Dari sisi mana gambar diambil: bila bidak putih rata-rata jelas di atas bidak hitam, Hitam ada di bawah.
+  function blackBottom(board) {
+    var sum = { w: 0, b: 0 }, n = { w: 0, b: 0 };
+    board.forEach(function (p, sq) { if (p) { sum[p[0]] += sq >> 3; n[p[0]]++; } });
+    return !!(n.w && n.b) && sum.w / n.w - sum.b / n.b > 1;
   }
   // blackBottom: screenshot diambil dari sisi Hitam.
   function read(src, blackBottom) {
@@ -136,7 +176,7 @@
     });
   }
   // Latar petak yang tidak rata atau berbeda dari petak sewarna lain (pantulan, bayangan, jari) membuat hasilnya meragukan.
-  function suspicious(k) {
+  function suspicious(k, board) {
     var d = k.getContext('2d').getImageData(0, 0, 512, 512).data, cells = [], groups = [[], []];
     function diff(a, b) { return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]); }
     function median(list) { return [0, 1, 2].map(function (c) { var v = list.map(function (p) { return p[c]; }).sort(function (a, b) { return a - b; }); return v[v.length >> 1]; }); }
@@ -147,17 +187,22 @@
       cells.push({ sq: (7 - r) * 8 + f, par: (r + f) % 2, bg: bg, off: off }); groups[(r + f) % 2].push(bg);
     }
     var ref = groups.map(median);
-    return cells.filter(function (c) { return c.off > 0.12 || diff(c.bg, ref[c.par]) > 45; }).map(function (c) { return c.sq; });
+    return cells.filter(function (c) { return c.off > (board[c.sq] ? 0.35 : 0.12) || diff(c.bg, ref[c.par]) > 45; }).map(function (c) { return c.sq; });   // bidak besar wajar menyentuh tepi petak
   }
   // Papan sudah diluruskan: tidak perlu mencari kotaknya. Petak yang meragukan dilaporkan, tidak ditebak diam-diam.
   function readFlat(cvs) {
     return templates().then(function (t) {
       var board = new Array(64).fill(null), unsure = {}, k = document.createElement('canvas'); k.width = k.height = 512; k.getContext('2d').drawImage(cvs, 0, 0, 512, 512);
-      classify(k, { x: 0, y: 0, s: 512 }, t).forEach(function (p) { var sq = (7 - p.row) * 8 + p.file; board[sq] = p.code; if (p.score < 0.78 || p.margin < 0.06 || p.odd) unsure[sq] = 1; });
-      suspicious(k).forEach(function (sq) { unsure[sq] = 1; });
-      ['wK', 'bK'].forEach(function (code) { if (board.filter(function (p) { return p === code; }).length > 1) board.forEach(function (p, sq) { if (p === code) unsure[sq] = 1; }); });
+      var found = classify(k, { x: 0, y: 0, s: 512 }, t), kings = {};
+      // Satu warna hanya punya satu raja: kandidat yang lebih lemah diganti tebakan berikutnya dan ditandai ragu.
+      found.slice().sort(function (p, q) { return q.score - p.score; }).forEach(function (p) {
+        if (p.code[1] !== 'K') return;
+        if (kings[p.code]) { p.code = p.alt; p.margin = 0; } else kings[p.code] = 1;
+      });
+      found.forEach(function (p) { var sq = (7 - p.row) * 8 + p.file; board[sq] = p.code; if (p.score < 0.72 || p.margin < 0.015 || p.odd) unsure[sq] = 1; });
+      suspicious(k, board).forEach(function (sq) { unsure[sq] = 1; });
       return { board: board, unsure: unsure };
     });
   }
-  window.BoardScan = { read: read, detect: detect, readFlat: readFlat };
+  window.BoardScan = { read: read, detect: detect, readFlat: readFlat, grid: grid, blackBottom: blackBottom };
 })();

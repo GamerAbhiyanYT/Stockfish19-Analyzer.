@@ -62,6 +62,13 @@ function warp(source, pts, size) { // ambil segi empat pts dari source menjadi p
   }
   g.putImageData(d, 0, 0); return out;
 }
+// Luruskan, lalu geser sudutnya ke garis petak yang terlihat.
+function straighten(source, pts) {
+  var flat = warp(source, pts, 512), g = window.BoardScan.grid(flat);
+  if (!g) return flat;
+  var h = homography([[0, 0], [512, 0], [512, 512], [0, 512]], pts);
+  return warp(source, [[g.x, g.y], [g.x + g.w, g.y], [g.x + g.w, g.y + g.h], [g.x, g.y + g.h]].map(function (p) { return map(h, p[0], p[1]); }), 512);
+}
 function bottomLabel(black) { return black ? T('Black is at the bottom', 'Hitam ada di bawah') : T('White is at the bottom', 'Putih ada di bawah'); }
 function useImage(canvas, pts) { fm.img = canvas; fm.pts = pts || [[.12, .12], [.88, .12], [.88, .88], [.12, .88]].map(function (p) { return [p[0] * canvas.width, p[1] * canvas.height]; }); fm.angle = 0; fm.step = 2; fm.err = ''; render(); }
 function rotated() { var s = fm.img, c = cv(s.width, s.height), g = c.getContext('2d'); g.fillStyle = '#07170f'; g.fillRect(0, 0, c.width, c.height); g.translate(c.width / 2, c.height / 2); g.rotate(fm.angle * Math.PI / 180); g.drawImage(s, -c.width / 2, -c.height / 2); return c; }
@@ -92,7 +99,7 @@ function doScan() {
   fm.busy = true; fm.err = ''; render();
   setTimeout(function () {
     window.BoardScan.readFlat(fm.flat).then(function (list) {
-      fm.result = list.board; fm.unsure = list.unsure; fm.flip = false; fm.busy = false; fm.step = 4; render();
+      fm.result = list.board; fm.unsure = list.unsure; fm.flip = window.BoardScan.blackBottom(list.board); fm.busy = false; fm.step = 4; render();
     }).catch(function () { fm.busy = false; fm.err = T('Reading failed. Crop again.', 'Pembacaan gagal. Potong ulang.'); render(); });
   }, 500);
 }
@@ -173,7 +180,7 @@ function cropStep(main) {
   var lab = el('span', { class: 'muted' }, T('Rotate', 'Putar') + ' ' + fm.angle + '°'), rg = el('input', { type: 'range', min: -45, max: 45, value: fm.angle, id: 'rot', 'aria-label': T('Rotate', 'Putar') });
   rg.oninput = function () { fm.angle = +rg.value; lab.textContent = T('Rotate', 'Putar') + ' ' + fm.angle + '°'; src = rotated(); draw(); };
   main.appendChild(el('div', null, lab, rg));
-  main.appendChild(el('div', { class: 'row' }, btn('', T('Back', 'Kembali'), function () { fm.step = 1; render(); }), btn('primary grow', T('Straighten', 'Luruskan'), function () { fm.flat = warp(src, fm.pts, 512); fm.step = 3; render(); }, 'straight')));
+  main.appendChild(el('div', { class: 'row' }, btn('', T('Back', 'Kembali'), function () { fm.step = 1; render(); }), btn('primary grow', T('Straighten', 'Luruskan'), function () { fm.flat = straighten(src, fm.pts); fm.step = 3; render(); }, 'straight')));
   draw();
 }
 var sheetState = null;
