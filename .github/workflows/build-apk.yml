@@ -37,6 +37,7 @@ jobs:
           node --check app/src/main/assets/www/app.js
           node --check app/src/main/assets/www/classification-v3.js
           node tools/classification_v3_test.js
+          node tools/coach_test.js
           node --check app/src/main/assets/www/assets.js
           node --check app/src/main/assets/www/i18n.js
           node --check app/src/main/assets/www/ui.js

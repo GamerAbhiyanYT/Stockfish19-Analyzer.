@@ -38,13 +38,13 @@ const check = (n, c) => { console.log((c ? 'OK   ' : 'GAGAL') + ' ' + n); if (!c
   check('angka bar bertanda +/− atau 0 (' + m.text + ')', /^[+−]?(\d+(\.\d)?|M\d+)$/.test(m.text));
   check('angka muat di bar (scrollWidth ' + m.sw + ' ≤ clientWidth ' + m.cw + ')', m.sw <= m.cw + 1);
   check('papan + bar tidak melebihi layar', m.board.right + 12 <= 392);
-  // tanda mengikuti sudut pandang: jalankan format langsung lewat putar papan
+  // skor selalu dari sudut Putih: memutar papan tidak boleh mengubah angka maupun tandanya
   const before = await page.evaluate(() => (document.querySelector('#evalW').textContent || document.querySelector('#evalB').textContent));
   await page.click('#bFlip'); await page.waitForTimeout(900);
   await page.waitForFunction(() => (document.querySelector('#evalW').textContent || document.querySelector('#evalB').textContent), null, { timeout: 8000 }).catch(async () => { console.log('DUMP', JSON.stringify(await page.evaluate(() => [document.querySelector('#evalBig').textContent, document.querySelector('#sumInfo').textContent, document.querySelector('#evalW').textContent, document.querySelector('#evalB').textContent, window.__sent.slice(-8)]))); });
   const after = await page.evaluate(() => (document.querySelector('#evalW').textContent || document.querySelector('#evalB').textContent));
   const num = t => t.replace(/^[+−]/, ''), sg = t => t[0] === '+' ? 1 : t[0] === '−' ? -1 : 0;
-  check('papan dibalik: angka sama, tanda berbalik (' + before + ' → ' + after + ')', num(before) === num(after) && (sg(before) === 0 || sg(before) === -sg(after)));
+  check('papan dibalik: angka dan tanda tetap (' + before + ' → ' + after + ')', num(before) === num(after) && sg(before) === sg(after));
   if (errs.length) console.log(errs.join('\n'));
   check('tidak ada error JS', errs.length === 0);
   await b.close(); process.exit(fail ? 1 : 0);
