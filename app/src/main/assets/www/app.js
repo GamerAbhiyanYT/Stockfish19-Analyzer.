@@ -796,18 +796,21 @@
   // di latar belakang oleh antrean klasifikasi setelah review selesai.
   var REVIEW_MIN_OK = 12;
   function reviewTimeFor(d) { return d <= 12 ? 1500 : d <= 14 ? 2500 : d <= 16 ? 3500 : d <= 18 ? 4500 : d <= 20 ? 6500 : 9000; }
-  function reviewJob(index) {
+  // Dua varian teratas cukup untuk Best/Great/Brilliant dan jauh lebih cepat daripada empat (diukur: setengah waktunya).
+  var REVIEW_LINES = 2;
+  function reviewJob(index, candidate) {
     var pos = game.positionAt(index);
-    return { type: 'review', reviewIndex: index, startFen: game.startFen,
-      moves: game.uciMoves(index), pos: pos, go: 'depth ' + review.depth + ' movetime ' + reviewTimeFor(review.depth),
-      options: { MultiPV: 4, UCI_ShowWDL: 'true', UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
+    return { type: 'review', reviewIndex: index, startFen: game.startFen, candidateUci: candidate || null, found: null,
+      moves: game.uciMoves(index), pos: pos,
+      go: 'depth ' + review.depth + ' movetime ' + reviewTimeFor(review.depth) + (candidate ? ' searchmoves ' + candidate : ''),   // searchmoves HARUS terakhir
+      options: { MultiPV: candidate ? 1 : REVIEW_LINES, UCI_ShowWDL: 'true', UCI_LimitStrength: 'false', 'Skill Level': 20 }, cancelled: false };
   }
   // Populate review data from cache only when its completed depth meets the requested depth.
   function nextReviewIndex(from) {
     for (var ri = from; ri <= review.moves.length; ri++) {
       var cached = cacheRec(ri), legalCount = game.positionAt(ri).legalMoves().length;
       var cachedLines = cached && Array.isArray(cached.alternatives) ? cached.alternatives : [];
-      if (!cached || !cached.done || cached.depth < Math.min(review.depth, REVIEW_MIN_OK) || cachedLines.length < Math.min(4, legalCount)) return ri;
+      if (!cached || !cached.done || cached.depth < Math.min(review.depth, REVIEW_MIN_OK) || cachedLines.length < Math.min(REVIEW_LINES, legalCount)) return ri;
       review.scores[ri] = cached.white; review.secondScores[ri] = cached.second;
       review.best[ri] = cached.best; review.pv = review.pv || []; review.pv[ri] = (cached.pv || []).slice();
       review.lines[ri] = cachedLines.slice(0,4);
@@ -1428,6 +1431,67 @@
     box.appendChild(report);
     updateGraphCursor();
   }
+  // Coach Game Review: sapaan + maksimal 3 momen (muncul bergantian kiri ke kanan) + penjelasan momen terpilih.
+  function renderReviewCoach(box) {
+    var K = window.CoachReview;
+    if (!K || !review.rows.length) return;
+    var lang = window.I18N && I18N.getLang() === 'id' ? 'id' : 'en';
+    var sideName = function (c) { return tr(c ? reviewPlayers.black : reviewPlayers.white); };
+    var sides = [0, 1].map(function (c) {
+      var rows = review.rows.filter(function (r) { return game.positionAt(r.index).turn === c; });
+      var acc = rows.filter(function (r) { return Number.isFinite(r.lossWp); }).map(function (r) { return 100 * Math.exp(-0.065 * r.lossWp); });
+      var count = function (cls) { return rows.filter(function (r) { return r.cls === cls && !r.pending; }).length; };
+      return { name: sideName(c), accuracy: acc.length ? acc.reduce(function (a, b) { return a + b; }, 0) / acc.length : null,
+        blunder: count('blunder'), mistake: count('mistake'), miss: count('miss') };
+    });
+    var moments = review.rows.map(function (r) {
+      var g = moveGrades[r.index];
+      return { index: r.index, san: game.moves[r.index].san, cls: r.cls, pending: !!r.pending, hidden: gradeHidden(r),
+        best: r.best, evidence: g && g.cls === r.cls ? g.evidence : null };
+    });
+    var picks = K.pick(moments, 3);
+    picks.forEach(function (m) {
+      var before = game.positionAt(m.index);
+      m.side = sideName(before.turn);
+      try {
+        if (m.best && m.best !== game.moves[m.index].uci) { var bm = before.parseUci(m.best); if (bm) m.bestSan = before.san(bm, before.legalMoves()); }
+        var nr = cacheRec(m.index + 1), after = game.positionAt(m.index + 1);
+        if (nr && nr.best) { var rm = after.parseUci(nr.best); if (rm) m.replySan = after.san(rm, after.legalMoves()); }
+      } catch (e) { /* saran opsional */ }
+    });
+    var sig = picks.map(function (m) { return m.index + m.cls; }).join();
+    var fresh = review.coachSig !== sig;                     // animasi hanya saat momen berubah, bukan tiap render ulang
+    if (fresh) { review.coachSig = sig; review.coachSel = 0; review.coachAt = Date.now(); }
+    var wrap = h('section', 'rv-coach');
+    var bubble = function (text) {
+      var b = h('div', 'rv-say'); b.appendChild(h('span', 'rv-face', '♞'));
+      var t = h('p', 'rv-text', text); b.appendChild(t); wrap.appendChild(b); return t;
+    };
+    bubble(K.intro(sides, { count: picks.length, pending: review.rows.some(function (r) { return r.pending; }) }, lang));
+    if (picks.length) {
+      var strip = h('div', 'rv-moments'), age = Date.now() - review.coachAt, say, cards = [];
+      var num = function (m) { return (Math.floor((m.index + (game.positionAt(0).turn ? 1 : 0)) / 2) + game.start.full) + (game.positionAt(m.index).turn ? '… ' : '. '); };
+      var select = function (k) {
+        review.coachSel = k;
+        cards.forEach(function (c, j) { c.classList.toggle('on', j === k); c.setAttribute('aria-pressed', j === k ? 'true' : 'false'); });
+        var c = picks[k].cls;
+        say.textContent = num(picks[k]) + picks[k].san + ' — ' + tr(c.charAt(0).toUpperCase() + c.slice(1)) + '. ' + K.explain(picks[k], lang);
+      };
+      picks.forEach(function (m, k) {
+        var card = h('button', 'rv-moment ' + m.cls); card.type = 'button';
+        card.style.animationDelay = (k * 600 - age) + 'ms';
+        var ic = h('span', 'rv-icon'); ic.appendChild(badgeFor(m.cls)); card.appendChild(ic);
+        card.appendChild(h('strong', 'rv-san', num(m) + m.san));
+        card.appendChild(h('span', 'rv-label', tr(m.cls.charAt(0).toUpperCase() + m.cls.slice(1))));
+        card.onclick = function () { select(k); game.goto(m.index + 1); afterChange(); };
+        cards.push(card); strip.appendChild(card);
+      });
+      wrap.appendChild(strip);
+      say = bubble('');
+      select(Math.min(review.coachSel || 0, picks.length - 1));
+    }
+    box.appendChild(wrap);
+  }
   function renderReview() {
     var box = $('#reviewResults');
     if (!box) return;
@@ -1448,6 +1512,7 @@
     rebuildReviewRows();
     var counts = {};
     review.rows.forEach(function (r) { counts[r.label] = (counts[r.label] || 0) + 1; });
+    renderReviewCoach(box);
     renderReviewReport(box);
     var summary = h('div', 'review-summary');
     ['Brilliant','Great','Tricky','Best','Excellent','Good','Book','Forced','Inaccuracy','Mistake','Miss','Blunder'].forEach(function (name) {
@@ -1501,17 +1566,10 @@
     var v = sc.white / 100;
     return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2);
   }
-  /* Sudut pandang pengguna: sisi yang ada di BAWAH papan adalah "Anda" (papan dibalik = Anda hitam).
-   * Skor ditampilkan dari sudut pandang Anda (positif = Anda unggul), panah hijau = saran untuk Anda,
-   * panah merah = perkiraan balasan lawan. Bisa dimatikan di Pengaturan > Tampilan. */
+  /* Sudut pandang pengguna: sisi yang ada di BAWAH papan adalah "Anda". Hanya warna panah dan label status
+   * yang mengikutinya; SEMUA angka skor tetap dari sudut Putih (+ Putih unggul, − Hitam unggul). */
   function povOn() { return S.userPov !== false; }
   function userTurnValue() { return S.flip ? 1 : 0; }           // nilai pos.turn milik Anda (0 putih, 1 hitam)
-  function povSign() { return povOn() && S.flip ? -1 : 1; }
-  function fmtScoreU(sc) {
-    if (sc.type === 'mate') return (sc.white * povSign() > 0 ? '+' : '−') + '#' + Math.abs(sc.value);
-    var v = sc.white * povSign() / 100;
-    return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2);
-  }
   function fmtCount(n) {
     if (n >= 1e9) return (n / 1e9).toFixed(2) + 'G';
     if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
@@ -1532,7 +1590,12 @@
       var sc = info.score, mate = sc.type === 'mate' ? sc.value : undefined;
       job.cands[(info.multipv || 1) - 1] = { uci: info.pv[0], mate: mate, cp: reviewScore(sc, 0) };
     }
-    if (job.type === 'review') {
+    if (job.type === 'review' && job.candidateUci) {
+      if (info.score && !info.score.bound && info.pv && info.pv.length && (info.multipv || 1) === 1) {
+        var cw = info.wdl ? (job.pos.turn === 0 ? info.wdl : [info.wdl[2], info.wdl[1], info.wdl[0]]) : null;
+        job.found = { move:job.candidateUci, white:reviewScore(info.score, job.pos.turn), wdl:cw, pv:info.pv.slice(0,12), depth:info.depth, done:true };
+      }
+    } else if (job.type === 'review') {
       if (info.score && !info.score.bound) {
         var reviewMpv = info.multipv || 1, reviewWhite = reviewScore(info.score, job.pos.turn);
         var reviewWdl = info.wdl ? (job.pos.turn === 0 ? info.wdl : [info.wdl[2], info.wdl[1], info.wdl[0]]) : null;
@@ -1596,15 +1659,17 @@
     var pct = 50;
     if (l1) {
       pct = l1.score.type === 'mate' ? (l1.score.white > 0 ? 100 : 0) : 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * l1.score.white)) - 1);
+    } else if (game.pos.inCheck() && !game.pos.legalMoves().length) {
+      pct = game.pos.turn === 0 ? 0 : 100;                 // skakmat: mesin tidak mencari, bar tetap penuh untuk pemenang
     }
-    $('#evalFill').style.height = (S.flip ? 100 - pct : pct) + '%';
+    // Isian = porsi Putih. Papan dibalik: bar diputar (Putih di atas), porsinya tidak ikut dibalik.
+    $('#evalFill').style.height = pct + '%';
     var bar = $('#evalbar'); bar.style.transform = S.flip ? 'rotate(180deg)' : '';
-    // Angka di bar: tampil di sisi yang unggul, dalam nilai pion (centipawn / 100), lengkap dengan tanda
-    // menang/kalah dari sudut pandang Anda: +1.5 = Anda unggul 1,5 pion, −1.5 = lawan unggul 1,5 pion.
-    // "M3" = skakmat dalam 3 langkah. Sisi bawah papan = Anda; ikut berputar bila papan dibalik.
+    // Angka di bar: tampil di sisi yang unggul, dalam nilai pion. +1.5 = Putih unggul 1,5 pion, −1.5 = Hitam unggul.
+    // "M3" = skakmat dalam 3 langkah. Sisi berwarna Putih ikut pindah ke atas bila papan dibalik.
     var evW = $('#evalW'), evB = $('#evalB');
     if (l1) {
-      var scr = l1.score, whiteAhead = scr.type === 'mate' ? scr.white > 0 : scr.white >= 0, evTxt, evSgn = scr.white * povSign();
+      var scr = l1.score, whiteAhead = scr.type === 'mate' ? scr.white > 0 : scr.white >= 0, evTxt, evSgn = scr.white;
       if (scr.type === 'mate') evTxt = 'M' + Math.min(99, Math.abs(scr.value));
       else {
         var av = Math.abs(scr.white) / 100;
@@ -1617,7 +1682,7 @@
       evW.textContent = whiteAhead ? evTxt : ''; evB.textContent = whiteAhead ? '' : evTxt;
     } else { evW.textContent = ''; evB.textContent = ''; }
     evW.style.transform = evB.style.transform = S.flip ? 'rotate(180deg)' : '';
-    $('#evalBig').textContent = l1 ? fmtScoreU(l1.score) : '—';
+    $('#evalBig').textContent = l1 ? fmtScore(l1.score) : '—';
     var wb = $('#wdlBox');
     if (l1 && l1.wdl) {
       wb.hidden = false;
@@ -1640,7 +1705,7 @@
         if (analyzing && engineReady && !game.status()) { row.appendChild(h('div', 'sc', '…')); row.appendChild(h('div', 'pv muted', 'menghitung…')); box.appendChild(row); }
         continue;
       }
-      var sc = h('div', 'sc ' + (ln.score.type === 'mate' ? 'mate' : ln.score.white * povSign() >= 0 ? 'pos' : 'neg'), fmtScoreU(ln.score));
+      var sc = h('div', 'sc ' + (ln.score.type === 'mate' ? 'mate' : ln.score.white >= 0 ? 'pos' : 'neg'), fmtScore(ln.score));
       var pv = h('div', 'pv');
       ln.san.forEach(function (m, k) {
         if (m.white) pv.appendChild(h('span', 'n', m.num + '. '));
@@ -1775,8 +1840,12 @@
     if (cancelled) { refreshUi(); return; }
     if (job.type === 'review') {
       if (!review.active) return;
-      review.best[job.reviewIndex] = mv;
-      (function () {
+      if (job.candidateUci) {
+        var rec = evalCache[keyAt(job.reviewIndex)];
+        // mati di tengah jalan tanpa skor: tandai tetap agar tidak diulang tanpa henti
+        if (rec && !rec.terminal && job.found) { rec.playedCandidate = job.found; persistEvalCache(); }
+      } else review.best[job.reviewIndex] = mv;
+      if (!job.candidateUci) (function () {
         var ri = job.reviewIndex, sc = review.scores[ri], pvr = review.pv && review.pv[ri];
         if (Number.isFinite(sc) && pvr && pvr.length) {
           var lines = review.lines && review.lines[ri] || [], d = Math.min(review.depth || 14, (review.depthAt && review.depthAt[ri]) || review.depth || 14);
@@ -1789,6 +1858,14 @@
             done:true, deep:d >= CLS.DEEP_OK });
         }
       })();
+      // Langkah yang dimainkan tidak masuk dua varian teratas: cari khusus, sedalam pencarian utamanya.
+      var played = review.moves[job.reviewIndex], base = evalCache[keyAt(job.reviewIndex)];
+      if (!job.candidateUci && played && base && !base.terminal && !(base.alternatives || []).some(function (x) { return x.move === played; }) &&
+          !(base.playedCandidate && base.playedCandidate.move === played && base.playedCandidate.depth >= base.depth - 2)) {
+        eng.search(reviewJob(job.reviewIndex, played));
+        renderReview();
+        return;
+      }
       review.index = job.reviewIndex + 1;
       var n = job.reviewIndex - 1;
       if (n >= 0) {
@@ -2229,7 +2306,7 @@
     root.appendChild(sN);
 
     var sV = section(tr('Display'));
-    sV.appendChild(field('Move Classification', tr('Automatically grades every move · minimum depth 10 (normal analysis depth 12), Brilliant/Great/Blunder verified at depth 18, MultiPV 4'), mkSwitch(S.moveClassification !== false, function (v) {
+    sV.appendChild(field('Move Classification', tr('Automatically grades every move · game review compares the two best lines with the move played, Brilliant/Great/Blunder verified at depth 18'), mkSwitch(S.moveClassification !== false, function (v) {
       S.moveClassification = v; saveSettings();
       if (v) regradeAll();
       scheduleEngine();
@@ -2239,7 +2316,7 @@
     sV.appendChild(field(tr('Piece move animation'), tr('Turn the animation of moves, captures, castling and promotion on or off.'), mkSwitch(S.animate !== false, function(v){S.animate=v;saveSettings();} )));
     sV.appendChild(field(tr('Animation speed'), tr('Fast, normal or slow.'), mkSelect([['fast',tr('Fast')],['normal','Normal'],['slow',tr('Slow')]], S.animSpeed || 'normal', function(v){S.animSpeed=v;saveSettings();} )));
     sV.appendChild(field(tr('Move arrows'), null, mkSwitch(S.arrows, function (v) { S.arrows = v; saveSettings(); renderArrows(); })));
-    sV.appendChild(field(tr('My point of view'), tr('Bottom side of the board = you. Positive score = you are ahead, green arrow = suggestion for you, red arrow = expected opponent reply. Flip the board to play as Black.'), mkSwitch(povOn(), function (v) { S.userPov = v; saveSettings(); renderStatus(); renderLines(); renderArrows(); })));
+    sV.appendChild(field(tr('My point of view'), tr('Bottom side of the board = you: green arrow = suggestion for you, red arrow = expected opponent reply. Flip the board to play as Black. Scores always read + for White, − for Black.'), mkSwitch(povOn(), function (v) { S.userPov = v; saveSettings(); renderStatus(); renderLines(); renderArrows(); })));
     sV.appendChild(field(tr('Arrow mode'), tr('Top Continuation = the next best move · Top Alternative = the best move in the previous position'), mkSelect([['continuation',tr('Top Continuation')],['alternative',tr('Top Alternative')]], S.arrowMode, function(v){S.arrowMode=v;settingChanged(true);})));
     sV.appendChild(field(tr('Hide Brilliant'), tr('Only hides the badge, not the evaluation'), mkSwitch(S.hideBrilliant, function(v){S.hideBrilliant=v;saveSettings();renderBoard();renderReview();})));
     sV.appendChild(field(tr('Hide Great'), tr('Only hides the badge, not the evaluation'), mkSwitch(S.hideGreat, function(v){S.hideGreat=v;saveSettings();renderBoard();renderReview();})));

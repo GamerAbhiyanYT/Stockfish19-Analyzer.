@@ -419,3 +419,22 @@ html.float #openingName { height:20px; line-height:20px; font-size:12px; }
 #coachCard .cc-msg { opacity:.9; }
 #coachCard .cc-adv { margin-top:2px; font-weight:600; color:#cfe8a8; }
 
+
+/* Coach Game Review */
+.rv-coach { margin:0 0 10px; }
+.rv-say { display:flex; gap:8px; align-items:flex-start; margin:8px 0; }
+.rv-face { flex:0 0 32px; height:32px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:20px; background:var(--panel2); border:1px solid var(--line); color:var(--accent); }
+.rv-text { flex:1; min-width:0; margin:0; padding:9px 11px; border-radius:4px 12px 12px 12px; background:var(--panel2); border:1px solid var(--line); font-size:13px; line-height:1.45; overflow-wrap:anywhere; }
+.rv-moments { display:flex; gap:6px; }
+.rv-moment { flex:1 1 0; min-width:0; display:flex; flex-direction:column; align-items:center; gap:3px; padding:9px 4px; border-radius:11px; background:var(--panel2); border:1px solid var(--line); animation:rv-in .42s cubic-bezier(.2,.8,.3,1) both; }
+.rv-moment.on { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset; }
+.rv-icon { display:inline-flex; height:28px; align-items:center; }
+.rv-icon .feedback-icon { width:28px; height:28px; }
+.rv-san { font-size:13px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rv-label { font-size:11px; font-weight:700; }
+.rv-moment.brilliant .rv-label { color:#26c2a3; } .rv-moment.great .rv-label { color:#8db4d8; }
+.rv-moment.best .rv-label { color:#70c9ff; } .rv-moment.blunder .rv-label { color:#f07878; }
+.rv-moment.mistake .rv-label { color:#ed9857; } .rv-moment.inaccuracy .rv-label { color:#e7c15d; }
+.rv-moment.miss .rv-label { color:#ff7769; } .rv-moment.tricky .rv-label { color:#b98bf0; }
+@keyframes rv-in { from { opacity:0; transform:translateX(-16px) scale(.92); } to { opacity:1; transform:none; } }
+@media (prefers-reduced-motion: reduce) { .rv-moment { animation:none; } }
