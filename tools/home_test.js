@@ -96,6 +96,26 @@ const SHOTS = process.env.UISHOT;
   ok((await marks()) !== marks0 && (await page.textContent('#fenOut')) !== got && /Black|Hitam/.test(await page.textContent('#orient')) && await page.locator('#side-w').count() === 0, 'Scan: satu tombol balik mengubah orientasi dan koordinat');
   await page.click('#flipBoard');
   ok((await page.textContent('#fenOut')) === got && (await marks()) === marks0, 'Scan: dibalik lagi kembali semula');
+  // crop terlalu lebar + panah di atas papan + Hitam di bawah
+  const wide = Buffer.from(await page.evaluate(async b64 => {
+    const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+    const k = img.width / 8, m = Math.round(img.width * .035), c = document.createElement('canvas'); c.width = c.height = img.width + 2 * m;
+    const g = c.getContext('2d'); g.fillStyle = '#223'; g.fillRect(0, 0, c.width, c.height);
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) g.drawImage(img, (7 - x) * k, (7 - y) * k, k, k, m + x * k, m + y * k, k, k);   // diputar 180, bidak tetap tegak
+    g.strokeStyle = 'rgba(255,170,0,.85)'; g.lineWidth = k * .22; g.beginPath(); g.moveTo(m + .5 * k, m + 2.5 * k); g.lineTo(m + 3.5 * k, m + 5.5 * k); g.moveTo(m + 7.5 * k, m + 2.5 * k); g.lineTo(m + 7.5 * k, m + 5.5 * k); g.stroke();
+    return c.toDataURL('image/png').split(',')[1];
+  }, png.toString('base64')), 'base64');
+  await page.getByText(/Scan another image|Scan gambar lain/).click();
+  await page.setInputFiles('#file', { name: 'w.png', mimeType: 'image/png', buffer: wide });
+  await page.waitForSelector('#h0');
+  const wb = await page.locator('#home .crop>canvas:not(.loupe)').boundingBox();
+  const wc = [[wb.x + 1, wb.y + 1], [wb.x + wb.width - 1, wb.y + 1], [wb.x + wb.width - 1, wb.y + wb.height - 1], [wb.x + 1, wb.y + wb.height - 1]];
+  for (let i = 0; i < 4; i++) { const h = await page.locator('#h' + i).boundingBox(); await page.mouse.move(h.x + 22, h.y + 22); await page.mouse.down(); await page.mouse.move(wc[i][0], wc[i][1], { steps: 6 }); await page.mouse.up(); }
+  await page.click('#straight'); await page.click('#scan'); await page.waitForSelector('#result', { timeout: 15000 });
+  const wgot = (await page.textContent('#fenOut')).split(' ')[0];
+  ok(wgot === want.split(' ')[0], 'crop terlalu lebar dan panah tetap terbaca: ' + wgot);
+  ok(/Black|Hitam/.test(await page.textContent('#orient')), 'Hitam di bawah terdeteksi otomatis');
+  await shot('wide');
   // petak ragu: silau di dua petak kosong, koreksi berurutan; crop pada gambar tinggi
   const glare = Buffer.from(await page.evaluate(async b64 => {
     const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
